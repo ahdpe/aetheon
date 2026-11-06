@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { CONFIG } from '../config.js';
 import { visitorCookie } from '../core/nursery.js';
+import { deflateSync } from 'node:zlib';
+import { encodeTerrainSurvey } from '../../public/js/shared/terrainSurvey.js';
 
 export class NetworkManager {
   constructor(server, engine) {
@@ -44,6 +46,7 @@ export class NetworkManager {
         catch { ws.close(1008, 'Origin rejected'); return; }
       }
       ws.clientId = randomUUID();
+      ws.compressedStream = new URL(req.url||'/', 'http://localhost').searchParams.get('stream')==='deflate-v1';
       const localProxy=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
       const address=localProxy&&typeof req.headers['x-real-ip']==='string'?req.headers['x-real-ip']:req.socket.remoteAddress;
       ws.nurseryIdentity=this.engine.nursery.identity(visitorCookie(req.headers.cookie),address);
@@ -76,13 +79,13 @@ export class NetworkManager {
         remains:this.engine.remains.broadcast(), ecology:this.engine.getEcologyState()
       };
 
-      ws.send(JSON.stringify(initialPayload));
+      this.sendFrame(ws,initialPayload);
       // Immediately stream living entities on frame #0 so browser renders instantly without loading hang
       try {
-        ws.send(JSON.stringify({
+        this.sendFrame(ws,{
           type: 'tick',
           ...this.engine.getBroadcastPacket()
-        }));
+        });
       } catch (_) {}
       this.broadcastVisitorCount();
 
@@ -110,14 +113,22 @@ export class NetworkManager {
   }
 
   handleClientMessage(ws, msg) {
+    if(msg.type==='set_map_subscription'&&msg.active!==true){ws.mapSubscribed=false;return;}
     const now = Date.now();
-    const cooldowns = { interact: 10000, get_codex: 150, get_atlas: 2000, inspect: 500, request_bio_scan: 1000, get_family: 1000, get_tour: 2000, found_dynasty: 60000, name_lineage: 60000, dive_start: 500, get_nursery:1000, nursery_release:5000 };
+    const cooldowns = { set_map_subscription:250, get_environment:250, interact: 10000, get_codex: 150, get_atlas: 2000, inspect: 500, request_bio_scan: 1000, get_family: 1000, get_tour: 2000, found_dynasty: 60000, name_lineage: 60000, dive_start: 500, get_nursery:1000, nursery_release:5000 };
     const cooldown = cooldowns[msg.type];
     if (cooldown) {
       if (now - (ws.lastActions?.get(msg.type) ?? 0) < cooldown) return;
       ws.lastActions ??= new Map(); ws.lastActions.set(msg.type, now);
     }
-    if(msg.type==='get_nursery') {
+    if(msg.type==='set_map_subscription') {
+      ws.mapSubscribed=msg.active===true;
+      if(ws.mapSubscribed)this.sendFrame(ws,this.terrainSurveyFrame());
+    } else if(msg.type==='get_environment') {
+      if(!Number.isFinite(msg.x)||!Number.isFinite(msg.y)||!Number.isSafeInteger(msg.requestId)||
+        Math.hypot(msg.x-CONFIG.CHAMBER_CENTER_X,msg.y-CONFIG.CHAMBER_CENTER_Y)>CONFIG.CHAMBER_RADIUS)return;
+      this.sendFrame(ws,{type:'environment',requestId:msg.requestId,point:{x:msg.x,y:msg.y},tick:this.engine.ticks,environment:this.engine.grid.terrain.sample(msg.x,msg.y)});
+    } else if(msg.type==='get_nursery') {
       ws.send(JSON.stringify({type:'nursery_status',...this.engine.nursery.status(this.engine,ws.nurseryIdentity??{visitor:null,address:null})}));
     } else if(msg.type==='nursery_release') {
       const result=this.engine.nursery.submit(this.engine,ws.nurseryIdentity??{visitor:null,address:null},msg);
@@ -281,17 +292,39 @@ export class NetworkManager {
 
     const json = JSON.stringify(packet);
     this.broadcastRaw(json);
+    if(this.engine.ticks%50===0){
+      const watchers=[...this.clients].filter(ws=>ws.mapSubscribed&&ws.readyState===WebSocket.OPEN);
+      if(watchers.length)this.broadcastRaw(JSON.stringify(this.terrainSurveyFrame()),watchers);
+    }
   }
 
   broadcast(obj) {
     this.broadcastRaw(JSON.stringify(obj));
   }
 
-  broadcastRaw(data) {
-    for (const ws of this.clients) {
+  terrainSurveyFrame(){
+    const key=Math.floor(this.engine.ticks/50);
+    if(this.cachedSurveyKey!==key){
+      this.cachedSurveyKey=key;
+      this.cachedSurvey={type:'terrain_survey',tick:this.engine.ticks,survey:encodeTerrainSurvey(this.engine.grid.terrain)};
+    }
+    return this.cachedSurvey;
+  }
+
+  sendFrame(ws,packet){
+    const json=JSON.stringify(packet);
+    ws.send(ws.compressedStream?deflateSync(json,{level:3}):json);
+  }
+
+  broadcastRaw(data,clients=this.clients) {
+    let compressed;
+    for (const ws of clients) {
       if (ws.readyState === WebSocket.OPEN) {
         if (ws.bufferedAmount > 1024 * 1024) { ws.close(1013, 'Slow connection'); continue; }
-        ws.send(data);
+        // Compress once per shared frame, not once per visitor. Older clients
+        // keep receiving the original JSON protocol until their next refresh.
+        if(ws.compressedStream){compressed??=deflateSync(data,{level:3});ws.send(compressed);}
+        else ws.send(data);
       }
     }
   }

@@ -12,6 +12,7 @@ import { NurseryPanel } from './ui/nurseryPanel.js';
 import { GeographyPanel } from './ui/geographyPanel.js';
 import { ObservationPanel } from './ui/observationPanel.js';
 import { RemainsPanel } from './ui/remainsPanel.js';
+import { supportsCompressedStream,createStreamReader } from './shared/stream.js';
 
 class AetheonApp {
   constructor() {
@@ -183,23 +184,27 @@ class AetheonApp {
     }
 
     console.log(`[Aetheon] Connecting to canonical world stream: ${wsUrl}`);
-    this.socket = new WebSocket(wsUrl);
+    if(supportsCompressedStream())wsUrl+='?stream=deflate-v1';
+    this.streamReader?.close();
+    const socket=new WebSocket(wsUrl);
+    socket.binaryType='arraybuffer';
+    this.socket=socket;
+    const reader=createStreamReader(msg=>{if(this.socket===socket)this.handleMessage(msg);},error=>{
+      console.error('[Aetheon] Stream decode error:',error);
+      socket.close(1003,'Invalid stream');
+    });
+    this.streamReader=reader;
 
     this.socket.onopen = () => {
       this.isConnected = true;
       console.log('[Aetheon] Connected to canonical world stream!');
     };
 
-    this.socket.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        this.handleMessage(msg);
-      } catch (err) {
-        console.error('[Aetheon] WebSocket parse error:', err);
-      }
-    };
+    this.socket.onmessage = event => reader.push(event.data);
 
     this.socket.onclose = () => {
+      reader.close();
+      if(this.socket!==socket)return;
       this.isConnected = false;
       if(this.geographyPanel.dialog.open)this.geographyPanel.render();
       this.observatory.toast(this.observatory.t('offline'));
@@ -213,6 +218,7 @@ class AetheonApp {
   }
 
   handleMessage(msg) {
+    if(msg.type==='terrain_survey'||msg.type==='environment'){this.geographyPanel.onMessage(msg);return;}
     if(msg.type==='nursery_status'||msg.type==='nursery_result') {this.nurseryPanel.onMessage(msg);return;}
     if(msg.ecology) this.ecologyPanel.update(msg.ecology);
     if(msg.geography) this.geographyPanel.update(msg.geography);
@@ -261,6 +267,7 @@ class AetheonApp {
       if (msg.atlas && msg.atlas.length > 0) {
         this.journalDrawer.setAtlasEntries(msg.atlas);
       }
+      this.geographyPanel.onConnected();
     } else if (msg.type === 'tick') {
       if (msg.vents) {
         this.renderer.setVents(msg.vents);

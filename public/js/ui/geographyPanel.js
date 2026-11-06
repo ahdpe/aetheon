@@ -1,6 +1,7 @@
 import {i18n} from '../i18n.js';
 import {HABITATS,OCEAN_GEOMETRY,RESOURCE_OASES,sampleHabitat} from '../shared/habitats.js';
 import {makeTerrainCanvas,drawCurrentArrows} from '../gl/terrainDrawing.js';
+import {decodeTerrainSurvey} from '../shared/terrainSurvey.js';
 
 const COPY={
  en:{button:'Ocean map',title:'An ocean worth exploring',intro:'Diverse interconnected habitats across a living ocean. Choose a place, look at who lives there, and build a body for its conditions.',
@@ -21,14 +22,14 @@ export const makeHabitatCanvas=makeTerrainCanvas;
 
 export class GeographyPanel {
  constructor(app){
-  this.app=app;this.data=null;this.selected='meadow';this.visited=new Set();
+  this.app=app;this.data=null;this.selected='meadow';this.visited=new Set();this.field=null;this.environment=null;this.requestId=0;
   this.button=document.createElement('button');this.button.className='hud-btn hud-btn-map';this.button.id='btn-ocean-map';document.getElementById('btn-codex').before(this.button);
   this.dialog=document.createElement('dialog');this.dialog.className='family-dialog geography-dialog';this.dialog.setAttribute('aria-labelledby','geography-title');document.body.append(this.dialog);
   this.terrain=makeTerrainCanvas(384,this.app.renderer.terrain,{atlas:true});
   this.button.addEventListener('click',()=>this.open());
   this.dialog.addEventListener('click',e=>{
    const button=e.target.closest('button');if(!button)return;
-   if(button.dataset.region){this.selected=button.dataset.region;this.selectedPoint=null;this.render();}
+   if(button.dataset.region){this.selected=button.dataset.region;this.selectedPoint=null;this.render();this.requestEnvironment();}
    const action=button.dataset.geography;
    if(action==='close')this.dialog.close();
    if(action==='visit')this.visit();
@@ -38,8 +39,9 @@ export class GeographyPanel {
    if(!e.target.matches('.geography-map'))return;
    const rect=e.target.getBoundingClientRect(),x=(e.clientX-rect.left)/rect.width*OCEAN_GEOMETRY.worldSize,y=(e.clientY-rect.top)/rect.height*OCEAN_GEOMETRY.worldSize;
    if(Math.hypot(x-OCEAN_GEOMETRY.cx,y-OCEAN_GEOMETRY.cy)>OCEAN_GEOMETRY.radius)return;
-   this.selected=sampleHabitat(x,y).id;this.selectedPoint={x,y};this.render();
+   this.selected=sampleHabitat(x,y).id;this.selectedPoint={x,y};this.render();this.requestEnvironment();
   });
+  this.dialog.addEventListener('close',()=>{clearTimeout(this.environmentTimer);this.subscribe(false);});
   window.addEventListener('aetheon-lang-changed',()=>this.render());this.render();
  }
  t(key){return (COPY[i18n.getLang()]??COPY.en)[key];}
@@ -47,9 +49,33 @@ export class GeographyPanel {
  storageKey(){return `aetheon_explored_${this.app.observatory.worldId}`;}
  open(){
   try{const saved=JSON.parse(localStorage.getItem(this.storageKey())??'[]');this.visited=new Set(Array.isArray(saved)?saved.filter(id=>HABITATS.some(h=>h.id===id)):[]);}catch{this.visited=new Set();}
-  this.app.observatory.dismissWelcome();this.render();this.dialog.showModal();
+  this.app.observatory.dismissWelcome();this.render();this.dialog.showModal();this.subscribe(true);this.requestEnvironment();
  }
- update(data){this.data=data;if(this.dialog.open)this.render();}
+ update(data){this.data=data;if(this.dialog.open){this.render();this.requestEnvironment();}}
+ point(){return this.selectedPoint??HABITATS.find(h=>h.id===this.selected);}
+ pointKey(point=this.point()){return `${point.x},${point.y}`;}
+ send(message){if(this.app.isConnected&&this.app.socket?.readyState===1)this.app.socket.send(JSON.stringify(message));}
+ subscribe(active){this.send({type:'set_map_subscription',active});}
+ onConnected(){this.environment=null;if(this.dialog.open){this.subscribe(true);this.requestEnvironment();}}
+ requestEnvironment(){
+  clearTimeout(this.environmentTimer);
+  if(!this.dialog.open||!this.app.isConnected)return;
+  this.environmentTimer=setTimeout(()=>{
+   if(!this.dialog.open)return;
+   this.lastEnvironmentRequest=performance.now();
+   const point=this.point();this.requestId++;
+   this.send({type:'get_environment',requestId:this.requestId,x:point.x,y:point.y});
+  },Math.max(25,300-(performance.now()-(this.lastEnvironmentRequest??0))));
+ }
+ onMessage(message){
+  if(!this.dialog.open)return;
+  if(message.type==='terrain_survey'){
+   this.field=decodeTerrainSurvey(message.survey);this.surveyTick=message.tick;
+   this.terrain=makeTerrainCanvas(384,this.field,{atlas:true});this.render();this.requestEnvironment();
+  }else if(message.type==='environment'&&message.requestId===this.requestId&&message.point&&this.pointKey(message.point)===this.pointKey()){
+   this.environment=message.environment;this.environmentKey=this.pointKey();this.environmentTick=message.tick;this.render();
+  }
+ }
  visit(){
   const h=this.selectedPoint??HABITATS.find(h=>h.id===this.selected);this.app.inspector.close();this.dialog.close();
   const c=this.app.renderer.camera;c.targetX=h.x;c.targetY=h.y;c.targetZoom=this.selected==='frontier'?2.4:2.1;
@@ -60,16 +86,16 @@ export class GeographyPanel {
   this.button.innerHTML=`<span class="btn-icon">🗺</span><span class="btn-label">${this.t('button')}</span>`;this.button.title=this.t('button');this.button.setAttribute('aria-label',this.t('button'));
   const scroll=this.dialog.scrollTop,focus=document.activeElement,region=focus?.dataset.region,action=focus?.dataset.geography;
   const row=this.data?.regions.find(r=>r.id===this.selected),h=HABITATS.find(h=>h.id===this.selected);
-  const point=this.selectedPoint??h,env=this.app.renderer.terrain.sample(point.x,point.y),speed=Math.hypot(env.currentX,env.currentY);
+  const env=this.environmentKey===this.pointKey()?this.environment:null,speed=env?Math.hypot(env.currentX,env.currentY):null;
   this.dialog.innerHTML=`<div class="family-header"><div><span class="welcome-eyebrow">AETHEON · ATLAS</span><h2 id="geography-title">${this.t('title')}</h2></div><button class="close-btn" data-geography="close" aria-label="${this.t('close')}">×</button></div>
    <p>${this.t('intro')}</p><div class="geography-layout"><section class="geography-overview"><canvas class="geography-map" width="840" height="840" aria-label="${this.t('button')}"></canvas><p class="family-note">${this.t('legend')}</p><div class="geography-visited">${this.t('visited')} <strong>${this.visited.size} / 5</strong></div></section>
    <section class="geography-detail"><div class="geography-places">${HABITATS.map(h=>`<button data-region="${h.id}" aria-pressed="${this.selected===h.id}" style="--habitat-color:${h.color}"><span>${this.name(h.id)}</span><small>${this.data?.regions.find(r=>r.id===h.id)?.cells??'—'} · ${this.t('cells')}</small></button>`).join('')}</div>
    <h3 style="color:${h.color}">${this.name(this.selected)}</h3><p class="geography-description">${this.t(this.selected)}</p>
    <div class="family-metrics geography-counts">${['cells','hunters','plants'].map(k=>`<div><strong>${row?.[k]??'—'}</strong><span>${this.t(k)}</span></div>`).join('')}</div>
-   <p class="family-note geography-terrain-note">${this.t('terrainNote')}</p><dl class="geography-conditions"><div><dt>${this.t('seabed')}</dt><dd>${this.t(env.landform==='basin'?'basinFloor':env.landform)}</dd></div><div><dt>${this.t('retention')}</dt><dd>${this.t(env.permeability<.5?'retained':'openWater')}</dd></div><div><dt>${this.t('light')}</dt><dd>${Math.round(env.light*100)}%</dd></div><div><dt>${this.t('flow')}</dt><dd>${this.t(speed<.04?'slow':speed<.10?'moderate':'swift')}</dd></div><div><dt>${this.t('food')}</dt><dd>${row?.nutrients??'—'}</dd></div><div><dt>${this.t('waste')}</dt><dd>${row?.waste??'—'}</dd></div></dl><p class="family-note">${this.t('units')}</p>
+   <p class="family-note geography-terrain-note">${this.t('terrainNote')}</p><dl class="geography-conditions"><div><dt>${this.t('seabed')}</dt><dd>${env?this.t(env.landform==='basin'?'basinFloor':env.landform):'…'}</dd></div><div><dt>${this.t('retention')}</dt><dd>${env?this.t(env.permeability<.5?'retained':'openWater'):'…'}</dd></div><div><dt>${this.t('light')}</dt><dd>${env?Math.round(env.light*100)+'%':'…'}</dd></div><div><dt>${this.t('flow')}</dt><dd>${env?this.t(speed<.04?'slow':speed<.10?'moderate':'swift'):'…'}</dd></div><div><dt>${this.t('food')}</dt><dd>${row?.nutrients??'—'}</dd></div><div><dt>${this.t('waste')}</dt><dd>${row?.waste??'—'}</dd></div></dl><p class="family-note">${this.t('units')}</p>
    <h4>${this.t('trend')}</h4><canvas class="geography-chart" width="800" height="220" aria-label="${this.t('trend')}"></canvas><p class="geography-trend-range family-note"></p>
    <div class="geography-actions"><button class="observer-primary" data-geography="visit">${this.t('visit')} →</button><button data-geography="design">${this.t('design')}</button></div>
-   <p class="geography-status" role="status">${!this.app.isConnected?this.t('offline'):!row?this.t('sync'):row.cells===0?this.t('empty'):''}</p></section></div><p class="family-note">${this.t('limits')}</p>`;
+   <p class="geography-status" role="status">${!this.app.isConnected?this.t('offline'):!row||!this.field?this.t('sync'):row.cells===0?this.t('empty'):''}</p></section></div><p class="family-note">${this.t('limits')}</p>`;
   this.drawMap();this.drawChart();
   if(region)this.dialog.querySelector(`[data-region="${region}"]`)?.focus({preventScroll:true});else if(action)this.dialog.querySelector(`[data-geography="${action}"]`)?.focus({preventScroll:true});
   this.dialog.scrollTop=scroll;
@@ -77,7 +103,7 @@ export class GeographyPanel {
  drawMap(){
   const canvas=this.dialog.querySelector('.geography-map'),ctx=canvas.getContext('2d'),scale=canvas.width/OCEAN_GEOMETRY.worldSize;
   ctx.fillStyle='#04161f';ctx.fillRect(0,0,840,840);ctx.drawImage(this.terrain,0,0,840,840);
-  drawCurrentArrows(ctx,this.app.renderer.terrain,scale);
+  drawCurrentArrows(ctx,this.field??this.app.renderer.terrain,scale);
   for(const p of RESOURCE_OASES){
    const grad=ctx.createRadialGradient(p.x*scale,p.y*scale,1,p.x*scale,p.y*scale,p.radius*scale*.85);
    grad.addColorStop(0,'rgba(107,221,184,0.22)');
