@@ -2,6 +2,7 @@ import * as THREE from '../lib/three.module.js';
 import { OCEAN_GEOMETRY } from '../shared/habitats.js';
 import {TerrainField} from '../shared/terrain.js';
 import {makeTerrainCanvas} from '../gl/terrainDrawing.js';
+import {sampleSeabedSurvey} from '../shared/seabedSurvey.js';
 
 export class DiveEnvironment {
   constructor(scene, worldSize = OCEAN_GEOMETRY.worldSize, chamberRadius = OCEAN_GEOMETRY.radius) {
@@ -210,6 +211,16 @@ export class DiveEnvironment {
   }
 
   // Sample the displayed floor, so settled bodies remain above its relief.
+  updateSeabed(terrain,overlay=null){
+    this.terrain=terrain;this.seabedOverlay=overlay;
+    const pos=this.planeGeo.attributes.position;
+    const heights={size:terrain.size,worldSize:terrain.worldSize,origin:0,changes:terrain.elevation};
+    for(let i=0;i<pos.count;i++){
+      const x=pos.getX(i),z=pos.getZ(i);
+      this.baseElevations[i]=Math.hypot(x,z)<this.chamberRadius?-28+24*sampleSeabedSurvey(heights,x+this.worldSize/2,z+this.worldSize/2):-42;
+    }
+  }
+
   getFloorHeight(x,z) {
     const segments=this.planeGeo.parameters.widthSegments,span=this.worldSize;
     const gx=Math.max(0,Math.min(segments-.00001,(x/span+.5)*segments));
@@ -692,6 +703,8 @@ export class DiveEnvironment {
       ctx.drawImage(thumbCanvas, 0, 0, w, h);
       ctx.restore();
     }
+
+    if(this.seabedOverlay)ctx.drawImage(this.seabedOverlay,0,0,w,h);
 
     // 2.5. Draw Server Nutrient Blooms (Bioluminescent emerald/lime glowing carpets on seafloor)
     if (serverBlooms && serverBlooms.length > 0) {

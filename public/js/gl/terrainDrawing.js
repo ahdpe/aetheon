@@ -10,7 +10,9 @@ function seabedColour(s){
  let rgb=blend([26,57,65],[46,79,69],smooth(.15,.9,s.light)*.5);
  rgb=blend(rgb,[93,83,57],smooth(.43,.73,s.elevation)*.72);
  rgb=blend(rgb,[18,43,60],s.channel*.55);
- return blend(rgb,[22,38,59],s.basin*.45);
+ rgb=blend(rgb,[22,38,59],s.basin*.45);
+ rgb=blend(rgb,[7,37,44],Math.min(.65,Math.max(0,-(s.bedChange??0))*6));
+ return blend(rgb,[106,104,73],Math.min(.5,Math.max(0,s.bedChange??0)*3));
 }
 
 export function makeTerrainCanvas(size=320,terrain=new TerrainField(),{atlas=false}={}){
@@ -44,4 +46,17 @@ export function drawCurrentArrows(ctx,terrain,scale){
   ctx.moveTo(px+Math.cos(a)*length*.5,py+Math.sin(a)*length*.5);ctx.lineTo(px+Math.cos(a)*length*.5-Math.cos(a+.6)*6,py+Math.sin(a)*length*.5-Math.sin(a+.6)*6);ctx.stroke();
  }
  ctx.restore();
+}
+
+// Relief pigment follows actual displaced sediment. No cached paths or
+// decorative strokes are generated; an untouched bed is fully transparent.
+export function makeSeabedOverlay(terrain){
+ const size=terrain.size,canvas=document.createElement('canvas');canvas.width=canvas.height=size;
+ const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(size,size);
+ for(let i=0;i<size*size;i++){
+  const value=terrain.bedChange[i];if(!terrain.wet[i]||Math.abs(value)<.0007)continue;
+  const color=value<0?[7,37,49]:[156,143,91],p=i*4;
+  pixels.data[p]=color[0];pixels.data[p+1]=color[1];pixels.data[p+2]=color[2];pixels.data[p+3]=Math.round(Math.min(.64,Math.abs(value)*6)*255);
+ }
+ ctx.putImageData(pixels,0,0);return canvas;
 }

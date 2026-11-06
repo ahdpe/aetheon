@@ -362,7 +362,7 @@ export class SimulationEngine {
     if (this.ticks % 50 === 0) {
       this.lineage.updatePopulations(this.organisms);
       if (this.grid.updateTerrainFromLife) {
-        this.grid.updateTerrainFromLife(this.algae);
+        this.grid.updateTerrainFromLife(this.algae,this.ticks);
       }
     }
 
@@ -606,6 +606,7 @@ export class SimulationEngine {
     if (!org) return null;
     const species = this.lineage.getSpecies(org.speciesId);
     const profile = org.getDetailedProfile(species);
+    profile.seabedDepth=this.grid.terrain.sample(org.x,org.y).burrowDepth;
     profile.familyId = org.familyId;
     profile.familyName = this.history.families.get(org.familyId)?.displayName??null;
     if (org.aiBioScan) {
@@ -758,7 +759,7 @@ export class SimulationEngine {
     return {epoch:this.ecologyEpoch,plants:this.algae.isles.length,floraBirths:this.algae.totals.births,floraDeaths:this.algae.totals.deaths,
       biomass:Math.round(this.algae.isles.reduce((sum,p)=>sum+p.biomass,0)),remains:this.remains.getStats(),
       selection:{livingSpecies:counts.size,effectiveSpecies:n?Math.round(Math.exp(H)*100)/100:0,dominance:Math.round(Math.max(0,...counts.values())/Math.max(1,n)*100),meanEnergy:Math.round(energy/Math.max(1,n))},
-      introductions:this.introductions.summary(this)};
+      introductions:this.introductions.summary(this),seabed:this.grid.seabed.summary()};
   }
 
   // Every animal death leaves a bounded, finite reserve. No instantaneous organic

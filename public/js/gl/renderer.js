@@ -1,10 +1,11 @@
 import { ParticleSystem } from './particles.js';
 import { getSpeciesMorphology, drawCellMembranePath, drawCellMarkings, drawFlagellum, drawAntennae } from './morphology.js';
 import { OCEAN_GEOMETRY } from '../shared/habitats.js';
-import { makeTerrainCanvas } from './terrainDrawing.js';
+import { makeTerrainCanvas,makeSeabedOverlay } from './terrainDrawing.js';
 import { TerrainField } from '../shared/terrain.js';
 import { ObservationBuffer, followGain, focusGeometry, insideFocus } from './observation.js';
 import { drawRemains } from './remainsDrawing.js';
+import {decodeSeabedSurvey,sampleSeabedSurvey} from '../shared/seabedSurvey.js';
 
 export class OceanRenderer {
   constructor(canvas) {
@@ -402,6 +403,19 @@ export class OceanRenderer {
     }
   }
 
+  updateSeabed(survey){
+    const field=decodeSeabedSurvey(survey,this.worldSize);
+    if(this.lastSeabedData===survey.data)return false;
+    this.lastSeabedData=survey.data;this.seabedSurvey=field;
+    const t=this.terrain;
+    this.seabedOffsets??=new Float64Array(t.size*t.size);
+    this.bareSubstrate??=new Float32Array(t.size*t.size);
+    if(field.size===t.size&&field.origin===0)this.seabedOffsets.set(field.changes);
+    else for(let y=0;y<t.size;y++)for(let x=0;x<t.size;x++)this.seabedOffsets[y*t.size+x]=sampleSeabedSurvey(field,x*t.spacing,y*t.spacing);
+    t.updateLifeFeedback(this.bareSubstrate,[],this.seabedOffsets);
+    this.seabedCanvas=makeSeabedOverlay(t);return true;
+  }
+
   resetStream() {
     this.observation.clear();
     this.currEntities = new Map();
@@ -504,6 +518,8 @@ export class OceanRenderer {
       ctx.drawImage(this.thumbCanvas, originX, originY, wsPix, wsPix);
       ctx.globalCompositeOperation = 'source-over';
     }
+
+    if(this.seabedCanvas){ctx.save();ctx.globalAlpha=1;ctx.drawImage(this.seabedCanvas,originX,originY,wsPix,wsPix);ctx.restore();}
 
     // 3.22. Biogenic Living Coral Reef Formations (Staghorn corals, calcified atoll heads, polyps)
     this.drawBiogenicReefs(ctx, toScreenX, toScreenY, camZoom, time, dayPhase);

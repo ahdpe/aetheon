@@ -32,6 +32,9 @@ export class EcologyPanel {
       const p=[...this.app.renderer.serverRemains].sort((a,b)=>b.remaining-a.remaining)[0];
       if(p){this.dialog.close();this.app.remainsPanel.select(p.id,true);}
     }
+    if(action==='seabed'){
+      const p=this.data?.seabed?.focusPosition;if(p){this.dialog.close();this.app.inspector.close();const c=this.app.renderer.camera;c.targetX=p.x;c.targetY=p.y;c.targetZoom=3.5;}
+    }
   });
   window.addEventListener('aetheon-lang-changed',()=>this.render());this.render();
  }
@@ -46,7 +49,7 @@ export class EcologyPanel {
   const t=COPY[i18n.getLang()]??COPY.en,d=this.data,scroll=this.dialog.scrollTop,ru=i18n.getLang()==='ru',rem=d?.remains;
   const focused=document.activeElement?.closest('button'),action=this.dialog.contains(focused)?focused?.dataset.ecology:null,grove=focused?.dataset.grove,trialId=focused?.dataset.trial;
   const plants=[...this.app.renderer.algaeIsles].sort((a,b)=>b.generation-a.generation||b.d-a.d).slice(0,3);
-  const selection=d?.selection,introductions=d?.introductions;
+  const selection=d?.selection,introductions=d?.introductions,seabed=d?.seabed;
   this.button.textContent=`❋ ${t.button}`;
   this.dialog.innerHTML=`<div class="family-header"><div><span class="welcome-eyebrow">AETHEON · ECOLOGY</span><h2 id="ecology-title">${t.title}</h2></div><button class="close-btn" data-ecology="close" aria-label="${t.close}">×</button></div><p>${t.intro}</p>
     <div class="ecology-traits">${t.traits.map(([title,text])=>`<div><strong>${title}</strong><p>${text}</p></div>`).join('')}</div>
@@ -59,6 +62,11 @@ export class EcologyPanel {
     <p class="family-note">${ru?'Этот учёт начинается с нового этапа наблюдения. Поддержка численности учитывается отдельно. Одно внешнее испытание в сутки может выпустить до 10 основателей с обычной начальной энергией, занимая только свободные места.':'These counters begin with this observation stage. Automatic population support is counted separately. One external trial per day may release up to 10 founders with ordinary starting energy, using only vacant slots.'}</p>
     <section class="ecology-trials"><h3>${ru?'Испытания новых линий':'New lineage trials'}</h3>
     ${(introductions?.trials??[]).map(p=>`<div class="anatomy-card"><strong>${escapeHtml(ru?p.nameRu:p.nameEn)}</strong><small>${ru?'День':'Day'} ${p.day} · ${p.aiGenerated?(ru?'Предложено ИИ':'AI proposal'):(ru?'Процедурное предложение':'Procedural proposal')} · ${Math.floor(p.observedTicks/600)} ${ru?'модельных мин.':'model min'}</small><p>${ru?'Выпущено':'Introduced'}: ${p.released}/${p.requested} · ${ru?'Живых':'Living'}: ${p.living} · ${ru?'Потомков сейчас':'Living descendants'}: ${p.descendants}</p><p>${ru?'Естественных рождений':'Natural births'}: ${p.births} · ${p.pending?(ru?'Ожидает мест: ':'Waiting for slots: ')+p.pending:p.living?(ru?'Линия живёт; устойчивость ещё исследуется.':'Lineage alive; persistence remains under observation.'):p.released?(ru?'Живых потомков не осталось.':'No living descendants remain.'):(ru?'Выпуск не состоялся.':'No founders were released.')}</p><button data-ecology="trial" data-trial="${p.id}" ${p.focusId?'':'disabled'}>${ru?'Найти живую особь':'Find a living member'} →</button></div>`).join('')||`<p>${ru?'Внешних испытаний с начала учёта пока не было.':'No external trials have begun since observations started.'}</p>`}</section>
+    <section class="ecology-seabed"><h3>${ru?'Океан запоминает движение':'The ocean remembers movement'}</h3>
+    <p>${ru?'Двигаясь у дна, клетки со сцеплением и прочной оболочкой сдвигают конечный запас рыхлого осадка и платят за работу энергией. Повторные проходы углубляют борозды и насыпают края. Они меняют течение и свет; небольшая добыча получает частичную защиту в углублениях. Без движения следы постепенно сглаживаются.':'Cells with adhesion and strong shells move a finite stock of loose sediment and pay for the work with energy. Repeated passages deepen tracks and build banks. They alter currents and light; small prey gain partial protection in depressions. Unused tracks gradually soften.'}</p>
+    <div class="family-metrics">${[[seabed?Math.round(seabed.moved):null,ru?'Перенесено осадка':'Sediment moved'],[seabed?seabed.deepest.toFixed(2):null,ru?'Глубина борозды, мкм':'Deepest track, μm'],[seabed?Math.round(seabed.energySpent):null,ru?'Потрачено энергии':'Excavation energy']].map(([n,label])=>`<div><strong>${n??'—'}</strong><span>${label}</span></div>`).join('')}</div>
+    <button data-ecology="seabed" ${seabed?.focusPosition?'':'disabled'}>${ru?'Посмотреть следы жизни':'Visit a living trace'} →</button>
+    <p class="family-note">${ru?'Учёт ведётся с начала этого этапа. Осадок не становится пищей. Борозды возникают из настоящего движения; подземных тоннелей пока нет. Показатель переноса учитывает повторную работу с тем же материалом.':'Accounting starts with this stage. Sediment does not become food. Tracks result from actual movement; underground tunnels are not modelled. Sediment moved includes repeated work on the same material.'}</p></section>
     <h3>${t.flora}</h3><p>${t.plantText}</p><div class="family-metrics">${[[d?.plants,t.patches],[d?.floraBirths,t.births],[d?.biomass,t.biomass]].map(([n,label])=>`<div><strong>${n??'—'}</strong><span>${label}</span></div>`).join('')}</div>
     <button class="observer-primary" data-ecology="visit" ${!this.app.renderer.algaeIsles.length?'disabled':''}>${t.go} →</button>${d?.plants===0?`<p>${t.empty}</p>`:''}
     <h3>${t.descendants}</h3><div class="grove-records">${plants.map(p=>`<button class="grove-record" data-ecology="visit" data-grove="${p.id}" style="--plant-hue:${Math.round(p.h*360)}"><strong>❋ #${p.id} · ${t.generation} ${p.generation}</strong><span>${p.biomass} ${t.biomassUnit} · ${t.parent}: ${p.parentId?'#'+p.parentId:'—'}</span><small>${t.height} ${Math.round(p.height*100)}% · ${t.branching} ${Math.round(p.branching*100)}% · ${t.defense} ${Math.round(p.defense*100)}%</small></button>`).join('')}</div>

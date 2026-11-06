@@ -4086,3 +4086,4 @@ body.mode-lab .nursery-button {top:150px;}
 .ecology-traits>div {min-width:0;overflow-wrap:anywhere;}
 @media(max-width:640px){.ecology-dialog .selection-metrics{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:380px){.ecology-traits{grid-template-columns:1fr;}}
+@media(max-width:640px){.ecology-seabed .family-metrics{grid-template-columns:repeat(2,minmax(0,1fr));}.ecology-seabed .family-metrics>div:last-child{grid-column:1/-1;}}

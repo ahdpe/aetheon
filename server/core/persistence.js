@@ -97,6 +97,7 @@ export class PersistenceManager {
         atlasEntries: engine.atlas?.toJSON() ?? [], cataclysmData: engine.cataclysms?.toJSON(), algaeData: engine.algae?.toJSON(),
         familyHistory: engine.history?.toJSON(), ecologyEpoch: engine.ecologyEpoch, nurseryState:engine.nursery?.toJSON(), geographyState:engine.geography?.toJSON(),
         introductionState:engine.introductions?.toJSON(),
+        seabedState:engine.grid.seabed.toJSON(),terrainFeedbackState:engine.grid.terrainFeedbackJSON(),
         recentWindow: engine.recentWindow, migrationState: engine.migrationState, legacyColonyArchive: engine.legacyColonyArchive
       };
       data.checksum = checksum(data);
@@ -119,7 +120,7 @@ export class PersistenceManager {
     if (!candidates.length) return false;
     let data;
     for (const file of candidates) {
-      try { data = this.read(file); if(data.formatVersion)data=expandSnapshot(data); this.validateFields(data, engine.grid); engine.remains.fromJSON(data.remainsState,data.ticks); engine.terrainState=validateTerrainState(data.terrainState??{version:1,seed:TERRAIN_SEED,startedAtTick:data.ticks},data.ticks); engine.introductions?.fromJSON(data.introductionState,data.ticks); break; }
+      try { data = this.read(file); if(data.formatVersion)data=expandSnapshot(data); this.validateFields(data, engine.grid); engine.remains.fromJSON(data.remainsState,data.ticks); engine.terrainState=validateTerrainState(data.terrainState??{version:1,seed:TERRAIN_SEED,startedAtTick:data.ticks},data.ticks); engine.introductions?.fromJSON(data.introductionState,data.ticks); engine.grid.seabed.fromJSON(data.seabedState,data.ticks);engine.grid.validateTerrainFeedback(data.terrainFeedbackState,data.ticks);break; }
       catch (err) { data = null; console.error('[Persistence] Rejected snapshot:', file, err.message); }
     }
     if (!data) throw new Error('No valid world snapshot; refusing to replace the existing world with Genesis');
@@ -194,12 +195,7 @@ export class PersistenceManager {
     if (data.cataclysmData) engine.cataclysms?.fromJSON(data.cataclysmData);
     if (data.algaeData) engine.algae?.fromJSON(data.algaeData);
     engine.lineage.updatePopulations(engine.organisms);
-    if (engine.grid?.terrain?.resetToBase) {
-      engine.grid.terrain.resetToBase();
-      if (data.ticks >= 50 && engine.grid.updateTerrainFromLife) {
-        engine.grid.updateTerrainFromLife(engine.algae);
-      }
-    }
+    engine.grid.restoreTerrainFeedback(data.terrainFeedbackState,data.ticks,engine.algae);
     if (data.rngState !== undefined) setRandomState(data.rngState);
     console.log(`[Persistence] Restored tick ${data.ticks}, ${engine.organisms.length} stable organism IDs`);
     return true;

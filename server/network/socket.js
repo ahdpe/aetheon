@@ -4,6 +4,7 @@ import { CONFIG } from '../config.js';
 import { visitorCookie } from '../core/nursery.js';
 import { deflateSync } from 'node:zlib';
 import { encodeTerrainSurvey } from '../../public/js/shared/terrainSurvey.js';
+import {encodeSeabedSurvey} from '../../public/js/shared/seabedSurvey.js';
 
 export class NetworkManager {
   constructor(server, engine) {
@@ -62,6 +63,7 @@ export class NetworkManager {
         worldSize: CONFIG.WORLD_SIZE,
         gridSize: CONFIG.GRID_SIZE,
         terrain:this.engine.terrainState,
+        seabed:this.seabedSurvey(),
         geography:this.engine.geography.broadcast(),
         chamber: {
           cx: CONFIG.CHAMBER_CENTER_X,
@@ -290,6 +292,7 @@ export class NetworkManager {
       packet.stats = this.engine.getStats();
     }
 
+    if(this.engine.ticks%50===0)packet.seabed=this.seabedSurvey();
     const json = JSON.stringify(packet);
     this.broadcastRaw(json);
     if(this.engine.ticks%50===0){
@@ -309,6 +312,12 @@ export class NetworkManager {
       this.cachedSurvey={type:'terrain_survey',tick:this.engine.ticks,survey:encodeTerrainSurvey(this.engine.grid.terrain)};
     }
     return this.cachedSurvey;
+  }
+
+  seabedSurvey(){
+    const key=this.engine.grid.terrainFeedback?.tick??0;
+    if(this.cachedSeabedKey!==key){this.cachedSeabedKey=key;this.cachedSeabed=encodeSeabedSurvey(this.engine.grid.terrain);}
+    return this.cachedSeabed;
   }
 
   sendFrame(ws,packet){

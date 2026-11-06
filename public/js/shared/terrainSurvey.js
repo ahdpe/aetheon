@@ -1,5 +1,6 @@
 import {TerrainField} from './terrain.js';
 import {OCEAN_GEOMETRY} from './habitats.js';
+import {encodeSeabedSurvey,decodeSeabedSurvey} from './seabedSurvey.js';
 
 const FORMAT='terrain-u16-v1',STRIDE=10;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -14,7 +15,7 @@ export function encodeTerrainSurvey(terrain,size=48) {
     view.setInt16(p+6,Math.round(clamp(s.currentX,-1,1)*32767),true);
     view.setInt16(p+8,Math.round(clamp(s.currentY,-1,1)*32767),true);
   }
-  return {format:FORMAT,size,worldSize:terrain.worldSize,data:btoa(String.fromCharCode(...bytes))};
+  return {format:FORMAT,size,worldSize:terrain.worldSize,data:btoa(String.fromCharCode(...bytes)),seabed:encodeSeabedSurvey(terrain)};
 }
 
 export function decodeTerrainSurvey(survey) {
@@ -22,6 +23,7 @@ export function decodeTerrainSurvey(survey) {
   const bytes=Uint8Array.from(atob(survey.data),c=>c.charCodeAt(0));
   if(bytes.length!==survey.size*survey.size*STRIDE)throw new Error('Invalid terrain survey length');
   const field=new TerrainField(survey.size,survey.worldSize),view=new DataView(bytes.buffer);
+  if(survey.seabed)field.seabedSurvey=decodeSeabedSurvey(survey.seabed,survey.worldSize);
   for(let i=0;i<field.size*field.size;i++){
     for(const [j,key]of ['elevation','light','permeability'].entries())field[key][i]=view.getUint16(i*STRIDE+j*2,true)/65535;
     field.currentX[i]=view.getInt16(i*STRIDE+6,true)/32767;

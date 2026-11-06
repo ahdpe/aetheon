@@ -43,6 +43,7 @@ export function createTrial(design,habitat='meadow',sample=[],seed=0xae7e00) {
    colonies.applyBondPhysics(new Map(orgs.filter(o=>!dead.has(o.id)).map(o=>[o.id,o])));
    for(const id of dead)colonies.removeOrganism(id);
    orgs=orgs.filter(o=>!dead.has(o.id)).concat(children);
+   if(ticks%50===0)grid.updateTerrainFromLife(null,ticks);
    peak=Math.max(peak,orgs.filter(o=>o.trialFamily).length);
   },
   snapshot(){const family=orgs.filter(o=>o.trialFamily);return {ticks,seconds:ticks/10,living:family.length,births,peak,maxGeneration,

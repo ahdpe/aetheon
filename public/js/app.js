@@ -90,6 +90,7 @@ class AetheonApp {
     if (!this.diveEnginePromise) {
       this.diveEnginePromise = import('./dive/diveEngine.js').then(({ DiveEngine }) => {
         this.diveEngine = new DiveEngine(this);
+        if(this.renderer.seabedSurvey)this.diveEngine.environment.updateSeabed(this.renderer.terrain,this.renderer.seabedCanvas);
         // Sync vents and algae if already received
         if (this.renderer && this.renderer.vents && this.diveEngine.environment) {
           this.diveEngine.environment.updateVents(this.renderer.vents);
@@ -218,6 +219,7 @@ class AetheonApp {
   }
 
   handleMessage(msg) {
+    if(msg.seabed&&this.renderer.updateSeabed(msg.seabed))this.diveEngine?.environment?.updateSeabed(this.renderer.terrain,this.renderer.seabedCanvas);
     if(msg.type==='terrain_survey'||msg.type==='environment'){this.geographyPanel.onMessage(msg);return;}
     if(msg.type==='nursery_status'||msg.type==='nursery_result') {this.nurseryPanel.onMessage(msg);return;}
     if(msg.ecology) this.ecologyPanel.update(msg.ecology);

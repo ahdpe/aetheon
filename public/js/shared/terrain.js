@@ -1,4 +1,5 @@
 import {OCEAN_GEOMETRY, sampleHabitat} from './habitats.js';
+import {sampleSeabedSurvey} from './seabedSurvey.js';
 
 export const TERRAIN_SEED=0x41e7;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -6,7 +7,7 @@ const bell=(v)=>Math.exp(-v*v);
 const geologicalPhase=(TERRAIN_SEED&255)/231;
 
 // Fixed geological relief, independent of the biological PRNG and wall clock.
-// Valleys are pre-existing geography; organisms do not excavate them yet.
+// Geological valleys predate life; the separate mobile layer records excavation.
 export function terrainShape(x,y){
  const u=(x-1050)/620,v=(y-1050)/620;
  const a=v-.40*Math.sin(u*2.2+.4*geologicalPhase)-.25;
@@ -28,7 +29,7 @@ export class TerrainField {
  constructor(size=OCEAN_GEOMETRY.gridSize,worldSize=OCEAN_GEOMETRY.worldSize){
   this.size=size;this.worldSize=worldSize;this.spacing=worldSize/size;
   const count=size*size;
-  for(const name of ['elevation','channel','basin','gradientX','gradientY','currentX','currentY','light','mobility','permeability','eastConductance','southConductance','eastFlow','southFlow'])this[name]=new Float32Array(count);
+  for(const name of ['elevation','channel','basin','gradientX','gradientY','currentX','currentY','light','mobility','permeability','bedChange','trailX','trailY','eastConductance','southConductance','eastFlow','southFlow'])this[name]=new Float32Array(count);
   this.wet=new Uint8Array(count);
   for(let y=0;y<size;y++)for(let x=0;x<size;x++){
    const i=y*size+x,wx=x*this.spacing,wy=y*this.spacing,s=terrainShape(wx,wy),h=sampleHabitat(wx,wy);
@@ -61,6 +62,7 @@ export class TerrainField {
   this.baseMobility=new Float32Array(this.mobility);
  }
  resetToBase(){
+  this.bedChange.fill(0);this.trailX.fill(0);this.trailY.fill(0);
   this.elevation.set(this.baseElevation);
   this.light.set(this.baseLight);
   this.permeability.set(this.basePermeability);
@@ -76,7 +78,7 @@ export class TerrainField {
    if(y<size-1)this.edge(i,i+size,'south');
   }
  }
- updateLifeFeedback(substrate,algaeIsles=[]){
+ updateLifeFeedback(substrate,algaeIsles=[],bedChange=null){
   if(!substrate)return;
   const size=this.size;
   let plantDensity=null;
@@ -102,9 +104,10 @@ export class TerrainField {
     const i=y*size+x;if(!this.wet[i])continue;
     const sub=substrate[i],plant=plantDensity?plantDensity[i]:0;
     const reefElev=Math.min(.22,sub*.25);
-    const newElev=clamp(this.baseElevation[i]+reefElev,0,1);
+    const change=bedChange?.[i]??0;this.bedChange[i]=change;
+    const newElev=clamp(this.baseElevation[i]+reefElev+change,0,1);
     this.elevation[i]=newElev;
-    this.permeability[i]=clamp(this.basePermeability[i]*(1-sub*.55)+plant*.08,.15,1);
+    this.permeability[i]=clamp(this.basePermeability[i]*(1-sub*.55)+plant*.08-change*.4,.15,1);
     // Base light already includes the geological depth correction. Apply only
     // the change in height and canopy, so empty biology leaves it unchanged.
     const depthRatio=(.64+.62*newElev)/(.64+.62*this.baseElevation[i]);
@@ -124,7 +127,9 @@ export class TerrainField {
     this.gradientX[i]=gx;this.gradientY[i]=gy;
     const slope=Math.hypot(gx,gy);
     const baseSlope=Math.hypot(this.baseGradientX[i],this.baseGradientY[i]);
-    this.mobility[i]=clamp(this.baseMobility[i]-(slope-baseSlope)*45,.68,1);
+    this.mobility[i]=clamp(this.baseMobility[i]-(slope-baseSlope)*45-Math.min(0,this.bedChange[i])*.6,.68,1);
+    this.trailX[i]=-(this.bedChange[right]-this.bedChange[left])/((right-left)*this.spacing);
+    this.trailY[i]=-(this.bedChange[down]-this.bedChange[up])/(((down-up)/size)*this.spacing);
     // Baseline currents already follow geological contours. Only the new
     // mineral slope adds deflection; a uniform deposit adds no extra drag.
     const reefSlope=Math.hypot(dx,dy);
@@ -156,9 +161,11 @@ export class TerrainField {
   const gx=clamp(x/this.spacing,0,this.size-1),gy=clamp(y/this.spacing,0,this.size-1),ix=Math.floor(gx),iy=Math.floor(gy),fx=gx-ix,fy=gy-iy;
   const a=iy*this.size+ix,b=iy*this.size+Math.min(ix+1,this.size-1),c=Math.min(iy+1,this.size-1)*this.size+ix,d=c+Math.min(1,this.size-1-ix);
   const s=sampleHabitat(x,y);
-  for(const k of ['elevation','channel','basin','gradientX','gradientY','currentX','currentY','light','mobility','permeability'])s[k]=(this[k][a]*(1-fx)+this[k][b]*fx)*(1-fy)+(this[k][c]*(1-fx)+this[k][d]*fx)*fy;
+  for(const k of ['elevation','channel','basin','gradientX','gradientY','currentX','currentY','light','mobility','permeability','bedChange','trailX','trailY'])s[k]=(this[k][a]*(1-fx)+this[k][b]*fx)*(1-fy)+(this[k][c]*(1-fx)+this[k][d]*fx)*fy;
+  if(this.seabedSurvey)s.bedChange=sampleSeabedSurvey(this.seabedSurvey,x,y);
+  s.burrowDepth=Math.max(0,-s.bedChange*24);
   s.floorHeight=-28+24*s.elevation;
-  s.landform=s.channel>.55?'channel':s.basin>.5?'basin':s.elevation>.57?'ridge':'slope';
+  s.landform=s.bedChange<-.075?'hollow':s.bedChange<-.025?'trail':s.channel>.55?'channel':s.basin>.5?'basin':s.elevation>.57?'ridge':'slope';
   return s;
  }
 }

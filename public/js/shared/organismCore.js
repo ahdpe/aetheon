@@ -2,6 +2,7 @@ import { completeGenome, developBody } from './anatomy.js';
 import { sampleHabitat } from './habitats.js';
 import { MOTION } from './motion.js';
 import {dissolvedFeeding} from './metabolism.js';
+import {sedimentCover} from './seabed.js';
 
 export function createOrganismClass(CONFIG, random) {
 let nextOrganismId = 1;
@@ -119,6 +120,7 @@ class Organism {
 
   // Step 10 Hz physics, chemistry, Kuramoto oscillator, and metabolism
   step(grid, nearbyNeighbors, nutrientBlooms = [], effectiveRadius = null, tempFactor = 1.0, remains = null) {
+    const fromX=this.x,fromY=this.y;
     this.age++;
     if (this.attackCooldown > 0) this.attackCooldown--;
     const habitat = grid.terrain?.sample(this.x,this.y)??sampleHabitat(this.x,this.y);
@@ -251,6 +253,12 @@ class Organism {
     let separationX = 0;
     let separationY = 0;
     let isFleeing = false;
+    if(!isPiloted){
+      // Mechanotaxis follows the local ease of an existing passage, not a
+      // stored route, destination or species-specific navigation script.
+      steerX+=(habitat.trailX??0)*70*this.genome.adhesion;
+      steerY+=(habitat.trailY??0)*70*this.genome.adhesion;
+    }
 
     if (nearbyNeighbors.length > 0) {
       let crowdCount = 0;
@@ -528,6 +536,7 @@ class Organism {
     if (this.energy > CONFIG.MAX_ORGANISM_ENERGY) {
       this.energy = CONFIG.MAX_ORGANISM_ENERGY;
     }
+    grid.seabed?.traverse(this,fromX,fromY,habitat);
   }
 
   // Predation interaction: check if this organism can hunt or bite 'prey'
@@ -569,7 +578,8 @@ class Organism {
       }
 
       // Check if prey can be swallowed whole: if hunter is 25% larger, or prey is wounded (<48 energy), or 40% fatal grab
-      const armor = prey.body?.shell ?? 0;
+      const cover=sedimentCover(grid?.terrain?.sample(prey.x,prey.y),this,prey);
+      const armor = (prey.body?.shell ?? 0)+cover;
       const canSwallowWhole = this.size > prey.size * (1.25 + armor * 0.8) || prey.energy < 18 * (1 - armor * 0.5);
 
       if (canSwallowWhole) {
@@ -590,7 +600,9 @@ class Organism {
         return { killed: true, preyId: prey.id };
       } else {
         // Predatory strike & substantial bite
-        const bite = Math.min(Math.max(0, prey.energy), (12 + this.size * 1.5) * (prey.body?.damageTaken ?? 1));
+        const exposedBite=(12 + this.size * 1.5) * (prey.body?.damageTaken ?? 1);
+        const bite = Math.min(Math.max(0, prey.energy), exposedBite*(1-cover));
+        grid.seabed?.recordShelter(Math.min(Math.max(0,prey.energy),exposedBite)-bite);
         prey.energy -= bite;
         this.energy = Math.min(CONFIG.MAX_ORGANISM_ENERGY, this.energy + bite * 0.85);
 

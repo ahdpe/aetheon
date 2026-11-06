@@ -1,5 +1,6 @@
 import {makeResourceRecharge} from './habitats.js';
 import {TerrainField,transportChemicals} from './terrain.js';
+import {LivingSeabed} from './seabed.js';
 export function createChemicalGridClass(CONFIG, random) {
 class ChemicalGrid {
   constructor(size = CONFIG.GRID_SIZE) {
@@ -19,6 +20,8 @@ class ChemicalGrid {
     this.nextSubstrate = new Float32Array(this.cellCount);
     this.recharge = makeResourceRecharge(size,CONFIG.WORLD_SIZE);
     this.terrain = new TerrainField(size,CONFIG.WORLD_SIZE);
+    this.seabed=new LivingSeabed(size,CONFIG.WORLD_SIZE,this.terrain.wet,this.terrain.basePermeability);
+    this.terrainFeedback=null;
     
     // Primary hydrothermal vents (mineral/energy sources) with tectonic micro-drift
     this.vents = [];
@@ -73,6 +76,7 @@ class ChemicalGrid {
 
   // 10 Hz step: 2D Laplacian diffusion with reflective zero-flux boundaries + active hydrothermal recharge
   step(ventFactors = null, tick = 0) {
+    if(tick%10===0)this.seabed.relax();
     const N = this.size;
     const diffN = CONFIG.DIFFUSION_RATE_NUTRIENT;
     const diffW = CONFIG.DIFFUSION_RATE_WASTE;
@@ -448,10 +452,28 @@ class ChemicalGrid {
   }
 
   // Dynamically update terrain relief, permeability, shading and currents from life activity
-  updateTerrainFromLife(algae = null) {
-    if (this.terrain && this.terrain.updateLifeFeedback) {
-      this.terrain.updateLifeFeedback(this.substrate, algae ? (algae.isles || []) : []);
-    }
+  updateTerrainFromLife(algae = null,tick=0) {
+    if(!this.terrain?.updateLifeFeedback)return;
+    this.terrainFeedback??={version:1,tick:0,substrate:new Float32Array(this.cellCount),bedChange:new Float64Array(this.cellCount),plants:[]};
+    const f=this.terrainFeedback;f.tick=tick;f.substrate.set(this.substrate);f.bedChange.set(this.seabed.offsets);
+    f.plants=(algae?.isles??[]).map(({x,y,radius})=>({x,y,radius:radius||35}));
+    this.terrain.updateLifeFeedback(f.substrate,f.plants,f.bedChange);
+  }
+  terrainFeedbackJSON(){
+    const f=this.terrainFeedback;
+    return f?{...f,substrate:Array.from(f.substrate),bedChange:Array.from(f.bedChange)}:null;
+  }
+  validateTerrainFeedback(f,tick){
+    if(f===undefined||f===null)return;
+    if(f.version!==1||!Number.isSafeInteger(f.tick)||f.tick<0||f.tick>tick||!Array.isArray(f.substrate)||f.substrate.length!==this.cellCount||!f.substrate.every(v=>Number.isFinite(v)&&v>=0&&v<=1)||!Array.isArray(f.bedChange)||f.bedChange.length!==this.cellCount||!f.bedChange.every((v,i)=>Number.isFinite(v)&&(this.terrain.wet[i]?v>=-this.seabed.capacity[i]-1e-12&&v<=.180000000001:v===0))||Math.abs(f.bedChange.reduce((s,v)=>s+v,0))>1e-7||!Array.isArray(f.plants)||f.plants.length>32||!f.plants.every(p=>p&&[p.x,p.y,p.radius].every(Number.isFinite)&&p.radius>0&&p.radius<=200))throw Error('Invalid terrain feedback checkpoint');
+  }
+  restoreTerrainFeedback(f,tick,algae){
+    this.terrain.resetToBase();this.terrainFeedback=null;
+    if(f===undefined){if(tick>=50)this.updateTerrainFromLife(algae,tick);return;}
+    if(f===null)return;
+    this.validateTerrainFeedback(f,tick);
+    this.terrainFeedback={...f,substrate:Float32Array.from(f.substrate),bedChange:Float64Array.from(f.bedChange),plants:f.plants.map(p=>({...p}))};
+    this.terrain.updateLifeFeedback(this.terrainFeedback.substrate,f.plants,this.terrainFeedback.bedChange);
   }
 
   // Get combined dynamic primary vents and active ephemeral fumaroles for rendering
