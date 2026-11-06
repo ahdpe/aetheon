@@ -105,22 +105,35 @@ export class TerrainField {
     const newElev=clamp(this.baseElevation[i]+reefElev,0,1);
     this.elevation[i]=newElev;
     this.permeability[i]=clamp(this.basePermeability[i]*(1-sub*.55)+plant*.08,.15,1);
-    this.light[i]=clamp(this.baseLight[i]*(1-plant*.45)*(.64+.62*newElev),.05,1);
+    // Base light already includes the geological depth correction. Apply only
+    // the change in height and canopy, so empty biology leaves it unchanged.
+    const depthRatio=(.64+.62*newElev)/(.64+.62*this.baseElevation[i]);
+    this.light[i]=clamp(this.baseLight[i]*(1-plant*.45)*depthRatio,.05,1);
    }
   }
-  for(let y=1;y<size-1;y++){
-   for(let x=1;x<size-1;x++){
+  for(let y=0;y<size;y++){
+   for(let x=0;x<size;x++){
     const i=y*size+x;if(!this.wet[i])continue;
-    const gx=(this.elevation[i+1]-this.elevation[i-1])*.5;
-    const gy=(this.elevation[i+size]-this.elevation[i-size])*.5;
+    const left=x>0?i-1:i,right=x<size-1?i+1:i;
+    const up=y>0?i-size:i,down=y<size-1?i+size:i;
+    // Differentiate the added reef height in world units. The analytic base
+    // gradient remains exact, even when no reef exists or the mesh changes.
+    const dx=((this.elevation[right]-this.baseElevation[right])-(this.elevation[left]-this.baseElevation[left]))/((right-left)*this.spacing);
+    const dy=((this.elevation[down]-this.baseElevation[down])-(this.elevation[up]-this.baseElevation[up]))/(((down-up)/size)*this.spacing);
+    const gx=this.baseGradientX[i]+dx,gy=this.baseGradientY[i]+dy;
     this.gradientX[i]=gx;this.gradientY[i]=gy;
     const slope=Math.hypot(gx,gy);
-    this.mobility[i]=clamp(1-slope*45,.68,1);
-    if(slope>.005){
-     const nx=gx/slope,ny=gy/slope;
+    const baseSlope=Math.hypot(this.baseGradientX[i],this.baseGradientY[i]);
+    this.mobility[i]=clamp(this.baseMobility[i]-(slope-baseSlope)*45,.68,1);
+    // Baseline currents already follow geological contours. Only the new
+    // mineral slope adds deflection; a uniform deposit adds no extra drag.
+    const reefSlope=Math.hypot(dx,dy);
+    if(reefSlope>0){
+     const nx=dx/reefSlope,ny=dy/reefSlope;
      const dot=this.baseCurrentX[i]*nx+this.baseCurrentY[i]*ny;
-     this.currentX[i]=this.baseCurrentX[i]-dot*nx*.75;
-     this.currentY[i]=this.baseCurrentY[i]-dot*ny*.75;
+     const deflection=.75*Math.min(1,reefSlope*100);
+     this.currentX[i]=this.baseCurrentX[i]-dot*nx*deflection;
+     this.currentY[i]=this.baseCurrentY[i]-dot*ny*deflection;
     }else{
      this.currentX[i]=this.baseCurrentX[i];this.currentY[i]=this.baseCurrentY[i];
     }

@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG } from '../config.js';
+import { dailyBudgetLimit } from './limits.js';
 
 // Reservations survive failed requests and restarts. Missing usage is charged conservatively.
 export class VeniceBudget {
-  constructor({ file = path.join(path.dirname(CONFIG.SNAPSHOT_FILE), 'venice-budget.json'), fetcher = fetch, clock = Date.now, key = CONFIG.VENICE_API_KEY, bootstrap = true, limit = CONFIG.VENICE_BUDGET_LIMIT || 300000 } = {}) {
+  constructor({ file = path.join(path.dirname(CONFIG.SNAPSHOT_FILE), 'venice-budget.json'), fetcher = fetch, clock = Date.now, key = CONFIG.VENICE_API_KEY, bootstrap = true, limit = CONFIG.VENICE_BUDGET_LIMIT } = {}) {
     this.file = file; this.fetcher = fetcher; this.clock = clock; this.key = key;
-    this.limit = limit; // USD micro-units: $0.30 (300,000 micro-units)
+    this.limit = dailyBudgetLimit(limit); // Hard maximum $0.08/day; zero disables spending.
     this.bootstrap = bootstrap; this.catalog = null; this.catalogDay = null;
   }
   day() { return new Date(this.clock()).toISOString().slice(0, 10); }
@@ -39,9 +40,10 @@ export class VeniceBudget {
       this.catalog = new Map(data.data.map(m => [m.id, m.model_spec])); this.catalogDay = this.day();
     }
     const spec = this.catalog.get(model);
-    const input = spec?.pricing?.input?.usd ?? 0.1875;
-    const output = spec?.pricing?.output?.usd ?? 0.75;
-    const context = spec?.availableContextTokens ?? spec?.maxTotalTokens ?? spec?.maxStateTokens ?? 8192;
+    if (!spec) throw new Error('Cannot verify requested Venice model');
+    const input = spec.pricing?.input?.usd;
+    const output = spec.pricing?.output?.usd;
+    const context = spec.availableContextTokens ?? spec.maxTotalTokens ?? spec.maxStateTokens;
     const imageCost = spec?.pricing?.generation?.usd;
     return { input, output, context, imageCost };
   }
@@ -59,16 +61,22 @@ export class VeniceBudget {
       let outputBound = 0;
 
       if (kind === 'image') {
-        reservation = prices.imageCost ? Math.ceil(prices.imageCost * 1000000) : 10000;
+        if (!Number.isFinite(prices.imageCost) || prices.imageCost < 0) return null;
+        reservation = Math.ceil(prices.imageCost * 1000000);
       } else if (kind === 'text') {
+        if (![prices.input,prices.output].every(p=>Number.isFinite(p)&&p>=0) || !Number.isSafeInteger(prices.context) || prices.context<1) return null;
         inputBound = Buffer.byteLength(JSON.stringify(body.messages)) + 2048;
         outputBound = body.max_tokens;
         if (!Number.isSafeInteger(outputBound) || outputBound < 1 || (inputBound + outputBound > prices.context)) return null;
         reservation = Math.ceil(inputBound * prices.input + outputBound * prices.output);
       } else {
+        if (![prices.input,prices.output].every(p=>Number.isFinite(p)&&p>=0) || !Number.isSafeInteger(prices.context) || prices.context<1) return null;
         const qCount = Object.keys(body.questions ?? {}).length || 1;
-        inputBound = Math.min(prices.context, Math.max(512, Math.ceil(Buffer.byteLength(JSON.stringify(body)) / 2.0) + 384 * qCount));
-        outputBound = Math.min(prices.context, 128 * qCount);
+        // Reserve a byte/token upper bound for each question's copy of the
+        // state. Never clip an oversized prompt to a cheaper context estimate.
+        inputBound = (Buffer.byteLength(JSON.stringify(body)) + 2048) * qCount;
+        outputBound = 128 * qCount;
+        if (inputBound + outputBound > prices.context * qCount) return null;
         reservation = Math.ceil(inputBound * prices.input + outputBound * prices.output);
       }
 
@@ -84,7 +92,7 @@ export class VeniceBudget {
       if ((kind === 'text' || kind === 'decision') && Number.isSafeInteger(input) && input >= 0 && Number.isSafeInteger(output) && output >= 0) {
         const actual = Math.ceil(input * prices.input + output * prices.output);
         const current = this.load();
-        if (current.day === ledger.day && actual < reservation) { current.spent -= (reservation - actual); this.save(current); }
+        if (current.day === ledger.day) { current.spent += actual - reservation; this.save(current); }
       }
       return data;
     } catch (err) { console.warn('[AI Budget] Request skipped/failed:', err.message); return null; }

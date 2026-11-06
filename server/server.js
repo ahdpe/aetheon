@@ -46,7 +46,8 @@ const server = http.createServer((req, res) => {
     const measuredHz = (engine.ticks - lastHealthTick) / Math.max(0.001, (now-lastHealthTime)/1000);
     lastHealthTick = engine.ticks; lastHealthTime = now;
     res.writeHead(200, { 'Content-Type':'application/json', 'Cache-Control':'no-store' });
-    res.end(JSON.stringify({ status:'ok', version:'2.9-terrain', pid:process.pid, ticks:engine.ticks, worldCreatedAt:engine.genesisTime,
+    res.end(JSON.stringify({ status:'ok', version:'2.9.1-safety', pid:process.pid, ticks:engine.ticks, worldCreatedAt:engine.genesisTime,
+      aiDailyLimitUsd:engine.naturalist.budget.limit/1000000,
       remains:engine.remains.getStats(), terrain:engine.terrainState,
       organisms:engine.organisms.length, plants:engine.algae.isles.length, worldSize:CONFIG.WORLD_SIZE, gridSize:CONFIG.GRID_SIZE, expansionTick:engine.expansionState?.tick, chamberRadius:CONFIG.CHAMBER_RADIUS,geographyStartedAtTick:engine.geography.state.startedAtTick,geographySamples:engine.geography.state.samples.length,floraBirths:engine.algae.totals.births, floraDeaths:engine.algae.totals.deaths, ecologyEpoch:engine.ecologyEpoch, nurseryIntroduced:engine.nursery.introduced, nurseryQueued:engine.nursery.records.filter(r=>r.status==='queued').length, registeredMorphs:engine.lineage.getCatalogSpecies().length, archivedLabels:engine.lineage.speciesMap.size, visitors:network.clients.size,
       measuredHz:Math.round(measuredHz*100)/100, stepP95Ms:Math.round((times[Math.floor(times.length*.95)]??0)*100)/100,
@@ -56,22 +57,6 @@ const server = http.createServer((req, res) => {
   if (reqPath === '/api/atlas') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(engine.atlas ? (engine.atlas.getSummaries ? engine.atlas.getSummaries() : engine.atlas.getAllEntries()) : []));
-    return;
-  }
-  if (reqPath === '/api/daily-leap') {
-    const targetDay = (engine.atlas?.lastRecordedDay || 21) + 1;
-    engine.executeDailyEvolution(targetDay).then(() => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
-        status: 'ok',
-        day: targetDay,
-        atlasEntriesCount: engine.atlas?.atlasEntries?.length,
-        latestSpecies: engine.lineage.getAllSpecies().at(-1)
-      }));
-    }).catch(err => {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: err.message }));
-    });
     return;
   }
   if (reqPath === '/' || reqPath === '') reqPath = '/index.html';

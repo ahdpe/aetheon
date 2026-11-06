@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { OCEAN_GEOMETRY } from '../public/js/shared/habitats.js';
+import { dailyBudgetLimit } from './ai/limits.js';
 
 dotenv.config();
 
@@ -42,7 +43,7 @@ export const CONFIG = {
   VENICE_IMAGE_URL: 'https://api.venice.ai/api/v1/image/generate',
   VENICE_MODEL: process.env.VENICE_MODEL || 'openai-gpt-4o-mini-2024-07-18',
   VENICE_IMAGE_MODEL: process.env.VENICE_IMAGE_MODEL || 'venice-sd35',
-  VENICE_BUDGET_LIMIT: parseInt(process.env.VENICE_BUDGET_LIMIT || '300000', 10),
+  VENICE_BUDGET_LIMIT: dailyBudgetLimit(process.env.VENICE_BUDGET_LIMIT),
   VENICE_TEXT_CALLS_LIMIT: parseInt(process.env.VENICE_TEXT_CALLS_LIMIT || '360', 10),
   VENICE_DECISION_CALLS_LIMIT: parseInt(process.env.VENICE_DECISION_CALLS_LIMIT || '600', 10),
   JEV_MODEL: process.env.JEV_MODEL || 'jev-latest',
