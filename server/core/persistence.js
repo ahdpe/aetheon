@@ -96,6 +96,7 @@ export class PersistenceManager {
         colonyData: engine.colonies?.getSerializableData() ?? [], climate: engine.climate?.toJSON(),
         atlasEntries: engine.atlas?.toJSON() ?? [], cataclysmData: engine.cataclysms?.toJSON(), algaeData: engine.algae?.toJSON(),
         familyHistory: engine.history?.toJSON(), ecologyEpoch: engine.ecologyEpoch, nurseryState:engine.nursery?.toJSON(), geographyState:engine.geography?.toJSON(),
+        introductionState:engine.introductions?.toJSON(),
         recentWindow: engine.recentWindow, migrationState: engine.migrationState, legacyColonyArchive: engine.legacyColonyArchive
       };
       data.checksum = checksum(data);
@@ -118,7 +119,7 @@ export class PersistenceManager {
     if (!candidates.length) return false;
     let data;
     for (const file of candidates) {
-      try { data = this.read(file); if(data.formatVersion)data=expandSnapshot(data); this.validateFields(data, engine.grid); engine.remains.fromJSON(data.remainsState,data.ticks); engine.terrainState=validateTerrainState(data.terrainState??{version:1,seed:TERRAIN_SEED,startedAtTick:data.ticks},data.ticks); break; }
+      try { data = this.read(file); if(data.formatVersion)data=expandSnapshot(data); this.validateFields(data, engine.grid); engine.remains.fromJSON(data.remainsState,data.ticks); engine.terrainState=validateTerrainState(data.terrainState??{version:1,seed:TERRAIN_SEED,startedAtTick:data.ticks},data.ticks); engine.introductions?.fromJSON(data.introductionState,data.ticks); break; }
       catch (err) { data = null; console.error('[Persistence] Rejected snapshot:', file, err.message); }
     }
     if (!data) throw new Error('No valid world snapshot; refusing to replace the existing world with Genesis');

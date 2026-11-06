@@ -1,4 +1,5 @@
 import { i18n } from '../i18n.js';
+import {escapeHtml} from './safeHtml.js';
 const COPY={
  en:{button:'Living habitats',title:'Every body has a price',intro:'The same inherited traits shape the cell you see and change its chances of survival. Offspring inherit small mutations; successful families leave more descendants.',
  traits:[['Shell','Reduces bite damage, but slows swimming and costs energy.'],['Flagella','More propulsion and more upkeep.'],['Elongation','Changes the silhouette, propulsion and feeding surface.'],['Sensing','A wider chemical and neighbour horizon costs energy.']],
@@ -23,6 +24,10 @@ export class EcologyPanel {
   this.button.addEventListener('click',()=>{this.render();this.dialog.showModal();});
   this.dialog.addEventListener('click',e=>{const action=e.target.closest('button')?.dataset.ecology;
     if(action==='close') this.dialog.close();if(action==='visit') this.visit(Number(e.target.closest('button')?.dataset.grove));
+    if(action==='trial'){
+      const t=this.data?.introductions?.trials.find(t=>t.id===Number(e.target.closest('button')?.dataset.trial));
+      if(t?.focusId){this.dialog.close();const c=this.app.renderer.camera;c.targetX=t.focusPosition.x;c.targetY=t.focusPosition.y;this.app.inspector.select(t.focusId);this.app.inspector.startTracking();}
+    }
     if(action==='remains') {
       const p=[...this.app.renderer.serverRemains].sort((a,b)=>b.remaining-a.remaining)[0];
       if(p){this.dialog.close();this.app.remainsPanel.select(p.id,true);}
@@ -39,11 +44,21 @@ export class EcologyPanel {
  }
  render() {
   const t=COPY[i18n.getLang()]??COPY.en,d=this.data,scroll=this.dialog.scrollTop,ru=i18n.getLang()==='ru',rem=d?.remains;
-  const focused=document.activeElement?.closest('button'),action=this.dialog.contains(focused)?focused?.dataset.ecology:null,grove=focused?.dataset.grove;
+  const focused=document.activeElement?.closest('button'),action=this.dialog.contains(focused)?focused?.dataset.ecology:null,grove=focused?.dataset.grove,trialId=focused?.dataset.trial;
   const plants=[...this.app.renderer.algaeIsles].sort((a,b)=>b.generation-a.generation||b.d-a.d).slice(0,3);
+  const selection=d?.selection,introductions=d?.introductions;
   this.button.textContent=`❋ ${t.button}`;
   this.dialog.innerHTML=`<div class="family-header"><div><span class="welcome-eyebrow">AETHEON · ECOLOGY</span><h2 id="ecology-title">${t.title}</h2></div><button class="close-btn" data-ecology="close" aria-label="${t.close}">×</button></div><p>${t.intro}</p>
     <div class="ecology-traits">${t.traits.map(([title,text])=>`<div><strong>${title}</strong><p>${text}</p></div>`).join('')}</div>
+    <p>${ru?'При полном запасе энергии клетка прекращает поглощать растворённую пищу. Более эффективная переработка пищи даёт больше энергии из каждой порции, но снижает скорость поглощения.':'A cell stops taking dissolved food when its energy reserve is full. More efficient conversion yields more energy per unit of food, but lowers maximum uptake speed.'}</p>
+    <h3>${ru?'Разнообразие живого океана':'Diversity in the living ocean'}</h3>
+    <div class="family-metrics selection-metrics">${[[selection?.livingSpecies,ru?'Живых морфов':'Living morphs'],[selection?.effectiveSpecies,ru?'Эффективное разнообразие':'Effective diversity'],[selection?.dominance!==undefined?selection.dominance+'%':null,ru?'Доля крупнейшего вида':'Largest species share'],[selection?.meanEnergy,ru?'Средняя энергия':'Mean energy']].map(([n,label])=>`<div><strong>${n??'—'}</strong><span>${label}</span></div>`).join('')}</div>
+    <p class="family-note">${ru?'Показатель разнообразия близок к 1, если почти все особи относятся к одному виду. Большое число старых записей в кодексе не означает большое разнообразие живого океана.':'Effective diversity approaches 1 when almost all cells belong to one species. A large historical codex does not imply a diverse living ocean.'}</p>
+    <h3>${ru?'Откуда берутся новые клетки':'Where new cells come from'}</h3>
+    <div class="family-metrics selection-metrics">${[[introductions?.naturalBirths,ru?'Естественных рождений':'Natural births'],[introductions?.externalIntroduced,ru?'Основателей испытаний':'Trial founders'],[introductions?.rescueIntroduced,ru?'Подселений для поддержки':'Automatic reseeding'],[introductions?.nurseryIntroduced,ru?'Введено из питомника':'Nursery founders']].map(([n,label])=>`<div><strong>${n??'—'}</strong><span>${label}</span></div>`).join('')}</div>
+    <p class="family-note">${ru?'Этот учёт начинается с нового этапа наблюдения. Поддержка численности учитывается отдельно. Одно внешнее испытание в сутки может выпустить до 10 основателей с обычной начальной энергией, занимая только свободные места.':'These counters begin with this observation stage. Automatic population support is counted separately. One external trial per day may release up to 10 founders with ordinary starting energy, using only vacant slots.'}</p>
+    <section class="ecology-trials"><h3>${ru?'Испытания новых линий':'New lineage trials'}</h3>
+    ${(introductions?.trials??[]).map(p=>`<div class="anatomy-card"><strong>${escapeHtml(ru?p.nameRu:p.nameEn)}</strong><small>${ru?'День':'Day'} ${p.day} · ${p.aiGenerated?(ru?'Предложено ИИ':'AI proposal'):(ru?'Процедурное предложение':'Procedural proposal')} · ${Math.floor(p.observedTicks/600)} ${ru?'модельных мин.':'model min'}</small><p>${ru?'Выпущено':'Introduced'}: ${p.released}/${p.requested} · ${ru?'Живых':'Living'}: ${p.living} · ${ru?'Потомков сейчас':'Living descendants'}: ${p.descendants}</p><p>${ru?'Естественных рождений':'Natural births'}: ${p.births} · ${p.pending?(ru?'Ожидает мест: ':'Waiting for slots: ')+p.pending:p.living?(ru?'Линия живёт; устойчивость ещё исследуется.':'Lineage alive; persistence remains under observation.'):p.released?(ru?'Живых потомков не осталось.':'No living descendants remain.'):(ru?'Выпуск не состоялся.':'No founders were released.')}</p><button data-ecology="trial" data-trial="${p.id}" ${p.focusId?'':'disabled'}>${ru?'Найти живую особь':'Find a living member'} →</button></div>`).join('')||`<p>${ru?'Внешних испытаний с начала учёта пока не было.':'No external trials have begun since observations started.'}</p>`}</section>
     <h3>${t.flora}</h3><p>${t.plantText}</p><div class="family-metrics">${[[d?.plants,t.patches],[d?.floraBirths,t.births],[d?.biomass,t.biomass]].map(([n,label])=>`<div><strong>${n??'—'}</strong><span>${label}</span></div>`).join('')}</div>
     <button class="observer-primary" data-ecology="visit" ${!this.app.renderer.algaeIsles.length?'disabled':''}>${t.go} →</button>${d?.plants===0?`<p>${t.empty}</p>`:''}
     <h3>${t.descendants}</h3><div class="grove-records">${plants.map(p=>`<button class="grove-record" data-ecology="visit" data-grove="${p.id}" style="--plant-hue:${Math.round(p.h*360)}"><strong>❋ #${p.id} · ${t.generation} ${p.generation}</strong><span>${p.biomass} ${t.biomassUnit} · ${t.parent}: ${p.parentId?'#'+p.parentId:'—'}</span><small>${t.height} ${Math.round(p.height*100)}% · ${t.branching} ${Math.round(p.branching*100)}% · ${t.defense} ${Math.round(p.defense*100)}%</small></button>`).join('')}</div>
@@ -52,7 +67,7 @@ export class EcologyPanel {
       <button class="observer-primary" data-ecology="remains" ${!this.app.renderer.serverRemains.length?'disabled':''}>${ru?'Найти останки':'Find a body'} →</button>
       <p class="family-note">${ru?'Счётчики органики ведутся с начала этого этапа. Это условные единицы модели. Одновременно сохраняется до 96 тел; при массовой гибели остаток старейших тел сразу переходит в воду, если в ней есть место.':'Organic counters begin with this stage, in model units. Up to 96 bodies are retained; during mass death, the oldest bodies release their remaining reserve immediately, subject to water capacity.'}</p></section>
     <div class="ecology-habitats">${t.habitats.map(([title,text],i)=>`<div class="habitat-${i}"><strong>${title}</strong><p>${text}</p></div>`).join('')}</div><p class="family-note">${t.limits}</p>`;
-  if(action) this.dialog.querySelector(`[data-ecology="${action}"]${grove?`[data-grove="${grove}"]`:grove===undefined?':not([data-grove])':''}`)?.focus({preventScroll:true});
+  if(action) this.dialog.querySelector(`[data-ecology="${action}"]${trialId?`[data-trial="${trialId}"]`:grove?`[data-grove="${grove}"]`:grove===undefined?':not([data-grove])':''}`)?.focus({preventScroll:true});
   this.dialog.scrollTop=scroll;
  }
 }

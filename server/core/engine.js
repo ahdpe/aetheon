@@ -16,6 +16,7 @@ import { FamilyHistory } from './familyHistory.js';
 import { Nursery } from './nursery.js';
 import { Geography } from './geography.js';
 import { RemainsManager, ORGANIC_TO_NUTRIENT } from '../../public/js/shared/remains.js';
+import {IntroductionTrials,introductionGenome} from './introductionTrials.js';
 
 export class SimulationEngine {
   constructor() {
@@ -32,6 +33,7 @@ export class SimulationEngine {
     this.persistence = new PersistenceManager();
     this.history = new FamilyHistory();
     this.nursery = new Nursery();
+    this.introductions = new IntroductionTrials();
     this.colonies = new ColonyManager();
     this.atlas = new AtlasManager(this);
     this.cataclysms = new CataclysmManager(this);
@@ -75,6 +77,7 @@ export class SimulationEngine {
     if (!restored) this.remains.startedAtTick = this.ticks;
     this.history.synchronize(this.organisms, this.ticks, { initial: true });
     this.terrainState??={version:1,seed:TERRAIN_SEED,startedAtTick:this.ticks};
+    this.introductions.initialize(this.ticks,restored?this.atlas.lastRecordedDay:0,this.nursery.introduced);
     this.geography.init(this);
     if (this.atlas) {
       this.atlas.init();
@@ -239,8 +242,9 @@ export class SimulationEngine {
     const hunterSlot = (!blockBiogenesis && activeHunters < 12 && deadSet.size > 0) ? 1 : 0;
     const slots = Math.max(0,this.maxOrganisms-(this.organisms.length-deadSet.size)-hunterSlot);
     const nurserySlot=slots>0&&this.nursery.ready(this)?1:0;
+    const introductionSlot=slots>nurserySlot&&this.introductions.ready(this)?1:0;
     const chosenParents = interleavedParents.length > 0 ? interleavedParents : parents;
-    for(const org of chosenParents.slice(0,slots-nurserySlot)) {
+    for(const org of chosenParents.slice(0,slots-nurserySlot-introductionSlot)) {
           const specThresholdMult = this.cataclysms ? this.cataclysms.getSpeciationThresholdMultiplier() : 1.0;
           const mutMult = this.cataclysms ? this.cataclysms.getMutationMultiplier() : 1.0;
           const child = org.reproduce(org.speciesId, mutMult);
@@ -248,6 +252,7 @@ export class SimulationEngine {
           const childSpeciesId = this.lineage.evaluateSpeciation(child.genome, org.speciesId, specThresholdMult);
           child.speciesId = childSpeciesId;
           this.history.recordBirth(org, child, this.ticks);
+          this.introductions.recordBirth(child);
           this.lineage.recordBirth(childSpeciesId);
           const targetSpecies = this.lineage.getSpecies(childSpeciesId);
           const isRevival = Boolean(targetSpecies && targetSpecies.extinctTime !== null && targetSpecies.id !== org.speciesId);
@@ -302,7 +307,7 @@ export class SimulationEngine {
 
     // 6. Spontaneous Biogenesis (if population dips too low, vents nucleate fresh life)
     if (!blockBiogenesis && this.organisms.length < CONFIG.MIN_ORGANISMS) {
-      const needed = Math.min(CONFIG.MIN_ORGANISMS-this.organisms.length,Math.max(0,this.maxOrganisms-this.organisms.length-nurserySlot));
+      const needed = Math.min(CONFIG.MIN_ORGANISMS-this.organisms.length,Math.max(0,this.maxOrganisms-this.organisms.length-nurserySlot-introductionSlot));
       const vents = this.grid.vents;
       const speciesList = this.lineage.getAllSpecies();
       for (let k = 0; k < needed; k++) {
@@ -313,6 +318,7 @@ export class SimulationEngine {
         const sp = isHunter ? (speciesList[2] || speciesList[0]) : speciesList[Math.floor(random() * 2)];
         const newborn = new Organism(wx, wy, Organism.createRandomGenome(sp.hue, isHunter), 1, 0, sp.id);
         this.history.addRoot(newborn, this.ticks, 'biogenesis');
+        this.introductions.recordRescue();
         this.organisms.push(newborn);
       }
     }
@@ -324,7 +330,7 @@ export class SimulationEngine {
     }
 
     if (!blockBiogenesis && activeHunters < 12) {
-      const neededHunters = Math.min(2, 12 - activeHunters, Math.max(0, this.maxOrganisms - this.organisms.length-nurserySlot));
+      const neededHunters = Math.min(2, 12 - activeHunters, Math.max(0, this.maxOrganisms - this.organisms.length-nurserySlot-introductionSlot));
       let hunterSpecies = this.lineage.getAllSpecies().find(s => s.carnivory > 0.45 && s.population > 0) || this.lineage.getSpecies(3);
       if (!hunterSpecies) {
         hunterSpecies = this.lineage.getAllSpecies().find(s => s.carnivory > 0.45) || this.lineage.getAllSpecies()[2];
@@ -343,6 +349,7 @@ export class SimulationEngine {
         org.size = org.adultSize * (0.38 + 0.62 * org.maturity);
         org.energy = 75.0; // Moderate energy; must hunt actively to grow & reproduce
         this.history.addRoot(org, this.ticks, 'biogenesis');
+        this.introductions.recordRescue();
         this.organisms.push(org);
       }
     }
@@ -386,6 +393,7 @@ export class SimulationEngine {
 
     // Introductions use a real vacant slot after ordinary life and reproduction.
     this.nursery.process(this);
+    this.introductions.process(this);
     this.geography.step(this);
 
     // 9. Periodic persistence autosave (every 10 mins)
@@ -627,264 +635,73 @@ export class SimulationEngine {
     return { success: false, error: 'Scanner busy or offline' };
   }
 
-  // AI-driven species genesis: introduced when living biodiversity drops below critical threshold
-  async triggerNovelSpeciesGenesis() {
-    if (this.novelSpeciesGenesisBusy) return;
-    this.novelSpeciesGenesisBusy = true;
-    try {
-      const stats = this.getStats();
-      const spec = await this.naturalist.engineerNovelSpecies(stats);
-      if (spec && spec.nameLa) {
-        const founderSpecies = this.lineage.createSpecies({
-          nameLa: spec.nameLa,
-          nameEn: spec.nameEn || spec.nameLa,
-          nameRu: spec.nameRu || spec.nameLa,
-          descriptionEn: spec.storyEn || '',
-          descriptionRu: spec.storyRu || '',
-          hue: Math.max(0, Math.min(1, spec.hue ?? 0.6)),
-          carnivory: Math.max(0, Math.min(1, spec.carnivory ?? 0.1)),
-          size: Math.max(3.0, Math.min(8.5, spec.size ?? 5.5)),
-          speedMax: Math.max(1.2, Math.min(4.5, spec.speedMax ?? 2.5)),
-          chemotaxisNutrient: 1.0,
-          adhesion: spec.trophicRole === 'colony_builder' ? 0.8 : 0.2
-        }, 0);
-        founderSpecies.aiChronicle = true;
+  introductionDay() { return Math.max(1,Math.floor((Date.now()-this.genesisTime)/86400000)+1); }
 
-        const CX = CONFIG.CHAMBER_CENTER_X;
-        const CY = CONFIG.CHAMBER_CENTER_Y;
-        const clusterSize = 6; // Viable pioneer cluster (prevents instant extinction)
-        for (let i = 0; i < clusterSize; i++) {
-          const angle = random() * Math.PI * 2;
-          const dist = 100 + random() * 260;
-          const founderOrg = new Organism(
-            CX + Math.cos(angle) * dist,
-            CY + Math.sin(angle) * dist,
-            Organism.createRandomGenome(founderSpecies.hue, founderSpecies.carnivory > 0.35),
-            1, 0, founderSpecies.id
-          );
-          founderOrg.energy = 140.0;
-          founderOrg.size = founderSpecies.size;
-          this.history.addRoot(founderOrg, this.ticks, 'ai_genesis');
-          this.organisms.push(founderOrg);
-        }
-
-        this.naturalist.addEntry({
-          type: 'species',
-          icon: spec.carnivory > 0.35 ? '⚔️' : '🧬',
-          badgeEn: 'AI Pioneer',
-          badgeRu: 'ИИ-Первопроходец',
-          speciesId: founderSpecies.id,
-          species: {
-            id: founderSpecies.id,
-            hue: founderSpecies.hue,
-            size: founderSpecies.size,
-            carnivory: founderSpecies.carnivory,
-            speedMax: founderSpecies.speedMax,
-            nameLa: founderSpecies.nameLa,
-            nameRu: founderSpecies.nameRu,
-            nameEn: founderSpecies.nameEn
-          },
-          titleEn: `🧬 AI Genesis: ${founderSpecies.nameLa}`,
-          titleRu: `🧬 ИИ-Генезис: ${founderSpecies.nameRu}`,
-          contentEn: spec.storyEn || `${founderSpecies.nameEn} introduced to replenish biodiversity.`,
-          contentRu: spec.storyRu || `Новый адаптивный морф «${founderSpecies.nameRu}» заселен в океан для восстановления биоразнообразия.`,
-          insightEn: 'AI observer detected biodiversity decline and introduced an adaptive founder lineage.',
-          insightRu: 'ИИ-наблюдатель зафиксировал спад видового разнообразия и ввел адаптивную линию первопроходцев.',
-          timestamp: Date.now()
-        });
-      }
-    } catch (err) {
-      console.warn('[Engine] Novel species genesis failed:', err.message);
-    } finally {
-      this.novelSpeciesGenesisBusy = false;
+  pioneerSite(genome) {
+    let best=null,bestScore=-Infinity;
+    for(let i=0;i<64;i++) {
+      const angle=random()*Math.PI*2,r=Math.sqrt(random())*(CONFIG.CHAMBER_RADIUS-110);
+      const x=CONFIG.CHAMBER_CENTER_X+Math.cos(angle)*r,y=CONFIG.CHAMBER_CENTER_Y+Math.sin(angle)*r;
+      let neighbours=0,prey=0;
+      for(const o of this.organisms)if(!o.isDead()&&(o.x-x)**2+(o.y-y)**2<180**2){neighbours++;if(o.carnivory<=.35&&o.size<=genome.size*1.2)prey++;}
+      const food=this.grid.sampleVal(x,y,'nutrients'),plant=this.algae.isInsideShelter(x,y)?1:0;
+      const score=(1-genome.carnivory)*(food+.35*plant)+genome.carnivory*prey*.15-neighbours*.025;
+      if(score>bestScore){bestScore=score;best={x,y};}
     }
+    return best;
   }
 
-  // Autonomous Daily Evolution Demiurge: executes once per 24 hours to enrich world and species diversity
-  async executeDailyEvolution(dayNumber) {
-    if (this.dailyEvolutionBusy) return;
-    this.dailyEvolutionBusy = true;
+  async planExternalTrial(day,kind) {
+    if(this.introductionPlanBusy||!this.introductions.canQueue(day))return null;
+    this.introductionPlanBusy=true;
     try {
-      console.log(`[Engine] Initiating Daily AI Evolutionary Leap for Day ${dayNumber}...`);
-      const stats = this.getStats();
-      const leap = await this.naturalist.engineerDailyEvolution(dayNumber, stats);
-      if (!leap || !leap.novelSpecies) {
-        console.warn(`[Engine] Daily evolution returned empty blueprint for Day ${dayNumber}`);
-        this.atlas.recordDay(dayNumber);
-        return;
-      }
+      const leap=await this.naturalist.engineerDailyEvolution(day,this.getStats());
+      if(!leap?.novelSpecies||!this.introductions.canQueue(day))return null;
+      const spec=leap.novelSpecies,genome=introductionGenome(spec);
+      return this.introductions.queue(this,{day,kind,genome,position:this.pioneerSite(genome),count:kind==='daily'?10:6,aiGenerated:leap.aiGenerated,
+        species:{nameLa:spec.nameLa||`Aetheon-${day}`,nameEn:spec.nameEn||`Pioneer Day ${day}`,nameRu:spec.nameRu||`Первопроходец дня ${day}`,descriptionEn:spec.storyEn||'',descriptionRu:spec.storyRu||''}});
+    }finally{this.introductionPlanBusy=false;}
+  }
 
-      const CX = CONFIG.CHAMBER_CENTER_X;
-      const CY = CONFIG.CHAMBER_CENTER_Y;
-      const quadrantOffsets = {
-        'NW': { x: -440, y: -440 },
-        'NE': { x: 440, y: -440 },
-        'SW': { x: -440, y: 440 },
-        'SE': { x: 440, y: 440 },
-        'DEEP_SOUTH': { x: 0, y: 620 },
-        'NORTH_RIM': { x: 0, y: -620 },
-        'EAST_SHELF': { x: 620, y: 0 },
-        'WEST_TRENCH': { x: -620, y: 0 }
-      };
-      const offset = quadrantOffsets[leap.worldIntervention?.quadrant] || quadrantOffsets['SE'];
-      const wx = CX + offset.x + (random() - 0.5) * 80;
-      const wy = CY + offset.y + (random() - 0.5) * 80;
+  publishTrialPlan(trial) {
+    if(!trial)return;
+    const name=trial.prototype;
+    this.naturalist.addEntry({type:'observation',icon:'🧪',badgeEn:'LINEAGE EXPERIMENT',badgeRu:'ИСПЫТАНИЕ ЛИНИИ',introductionTrialId:trial.id,
+      titleEn:`A proposed lineage: ${name.nameEn}`,titleRu:`Предложена новая линия: ${name.nameRu}`,
+      contentEn:`A founder experiment has been queued for ${name.nameEn}. Up to ${trial.requested} founders may enter real vacant slots during the next model hour. Existing organisms are not replaced.`,
+      contentRu:`Для линии «${name.nameRu}» подготовлено испытание. До ${trial.requested} основателей могут занять реальные свободные места в течение ближайшего модельного часа. Живущие организмы не вытесняются.`,
+      insightEn:'This is an external introduction plan, not observed speciation. Survival and natural offspring will be measured in Living habitats.',
+      insightRu:'Это план внешнего введения, а не наблюдаемое видообразование. Выживание и естественное потомство будут показаны в живых местообитаниях.',timestamp:Date.now()});
+  }
 
-      // 1. Execute World Intervention ("разнообразие мира")
-      const wIntervention = leap.worldIntervention || {};
-      const wType = wIntervention.type || 'fumarole';
-      if (wType === 'fumarole') {
-        const N = this.grid.size;
-        const scale = N / CONFIG.WORLD_SIZE;
-        const fx = Math.max(12, Math.min(N - 13, Math.round(wx * scale)));
-        const fy = Math.max(12, Math.min(N - 13, Math.round(wy * scale)));
-        const fumId = `fumarole_day_${dayNumber}`;
-        this.grid.ephemeralFumaroles = this.grid.ephemeralFumaroles.filter(f => f.id !== fumId);
-        this.grid.ephemeralFumaroles.push({
-          id: fumId,
-          nameRu: wIntervention.nameRu || 'Термальный очаг',
-          nameEn: wIntervention.nameEn || 'Thermal Fumarole',
-          x: fx,
-          y: fy,
-          radius: 7,
-          power: Math.max(0.6, Math.min(0.95, wIntervention.power || 0.8)),
-          hue: Math.max(0, Math.min(1, wIntervention.hue ?? 0.78)),
-          life: 0,
-          maxLife: 864000 // Sustained 24h thermal plume
-        });
-        console.log(`[Engine] World Intervention: Erupted new Fumarole «${wIntervention.nameRu}» at grid (${fx}, ${fy})`);
-      } else if (wType === 'algae_grove') {
-        if (this.algae && this.algae.makePlant) {
-          const plant = this.algae.makePlant({
-            id: this.algae.nextId++,
-            nameRu: wIntervention.nameRu || 'Водорослевая заводь',
-            nameEn: wIntervention.nameEn || 'Algal Grove',
-            x: wx,
-            y: wy,
-            baseRadius: 46 + random() * 14,
-            hue: Math.max(0, Math.min(1, wIntervention.hue ?? 0.38)),
-            frondCount: 16,
-            density: 0.95
-          });
-          this.algae.isles.push(plant);
-          console.log(`[Engine] World Intervention: Bloomed Algal Grove «${wIntervention.nameRu}» at (${Math.round(wx)}, ${Math.round(wy)})`);
-        }
-      } else if (wType === 'calcite_reef') {
-        const N = this.grid.size;
-        const scale = N / CONFIG.WORLD_SIZE;
-        const gx = Math.round(wx * scale);
-        const gy = Math.round(wy * scale);
-        const r = 10;
-        for (let dy = -r; dy <= r; dy++) {
-          for (let dx = -r; dx <= r; dx++) {
-            const d = Math.hypot(dx, dy);
-            if (d <= r) {
-              const cy = Math.max(0, Math.min(N - 1, gy + dy));
-              const cx = Math.max(0, Math.min(N - 1, gx + dx));
-              const idx = cy * N + cx;
-              this.grid.substrate[idx] = Math.min(1.0, this.grid.substrate[idx] + (1 - d / r) * 0.7);
-            }
-          }
-        }
-        console.log(`[Engine] World Intervention: Precipitated Calcite Reef Shelf «${wIntervention.nameRu}» at grid (${gx}, ${gy})`);
-      }
+  async triggerNovelSpeciesGenesis() {
+    const day=this.introductionDay();
+    if(this.novelSpeciesGenesisBusy||!this.introductions.canQueue(day))return;
+    this.novelSpeciesGenesisBusy=true;
+    try {
+      const trial=await this.planExternalTrial(day,'recovery');
+      this.publishTrialPlan(trial);
+      if(trial)this.persistence.saveSnapshot(this);
+    }catch(error){console.warn('[Engine] Recovery introduction plan failed:',error.message);}
+    finally{this.novelSpeciesGenesisBusy=false;}
+  }
 
-      // 2. Execute Novel Species Genesis ("разнообразие организмов")
-      const spec = leap.novelSpecies;
-      const founderSpecies = this.lineage.createSpecies({
-        nameLa: spec.nameLa || `Aetheon-${dayNumber}`,
-        nameEn: spec.nameEn || `Pioneer Day ${dayNumber}`,
-        nameRu: spec.nameRu || `Первопроходец Дня ${dayNumber}`,
-        descriptionEn: spec.storyEn || '',
-        descriptionRu: spec.storyRu || '',
-        hue: Math.max(0, Math.min(1, spec.hue ?? 0.6)),
-        carnivory: Math.max(0, Math.min(1, spec.carnivory ?? 0.1)),
-        size: Math.max(3.0, Math.min(8.5, spec.size ?? 5.5)),
-        speedMax: Math.max(1.5, Math.min(4.5, spec.speedMax ?? 2.5)),
-        adhesion: Math.max(0, Math.min(1, spec.adhesion ?? (spec.trophicRole === 'colony_builder' ? 0.8 : 0.2))),
-        elongation: Math.max(0, Math.min(1, spec.elongation ?? 0.5)),
-        shell: Math.max(0, Math.min(1, spec.shell ?? 0.3)),
-        flagella: Math.max(0, Math.min(1, spec.flagella ?? 0.6)),
-        sensing: Math.max(0, Math.min(1, spec.sensing ?? 0.6)),
-        chemotaxisNutrient: spec.carnivory > 0.35 ? 0.2 : 1.2
-      }, 0);
-      founderSpecies.aiChronicle = true;
-      founderSpecies.genesisDay = dayNumber;
-
-      // Seed a robust founder cluster of 10 viable individuals near the world intervention
-      const clusterSize = 10;
-      for (let i = 0; i < clusterSize; i++) {
-        const angle = random() * Math.PI * 2;
-        const dist = 30 + random() * 80;
-        const orgX = Math.max(CX - CONFIG.CHAMBER_RADIUS + 50, Math.min(CX + CONFIG.CHAMBER_RADIUS - 50, wx + Math.cos(angle) * dist));
-        const orgY = Math.max(CY - CONFIG.CHAMBER_RADIUS + 50, Math.min(CY + CONFIG.CHAMBER_RADIUS - 50, wy + Math.sin(angle) * dist));
-
-        const founderOrg = new Organism(
-          orgX, orgY,
-          {
-            size: founderSpecies.size,
-            hue: founderSpecies.hue,
-            speedMax: founderSpecies.speedMax,
-            carnivory: founderSpecies.carnivory,
-            chemotaxisNutrient: founderSpecies.chemotaxisNutrient,
-            chemotaxisWaste: -0.6,
-            ciliaryFrequency: 0.25,
-            phaseCoupling: 0.4,
-            splitThreshold: founderSpecies.carnivory > 0.35 ? 170.0 : 90.0,
-            metabolismEfficiency: 1.15,
-            mutationRate: 0.05,
-            adhesion: founderSpecies.adhesion,
-            elongation: founderSpecies.elongation,
-            shell: founderSpecies.shell,
-            flagella: founderSpecies.flagella,
-            sensing: founderSpecies.sensing
-          },
-          1, 0, founderSpecies.id
-        );
-        founderOrg.energy = 150.0;
-        founderOrg.adultSize = founderSpecies.size;
-        founderOrg.size = founderSpecies.size;
-        founderOrg.maturity = 1.0;
-        this.history.addRoot(founderOrg, this.ticks, 'ai_daily_genesis');
-        this.organisms.push(founderOrg);
-      }
-      console.log(`[Engine] Species Genesis: Seeded ${clusterSize} pioneers of «${founderSpecies.nameRu}» (ID: ${founderSpecies.id})`);
-
-      // 3. Publish to Naturalist Journal
-      this.naturalist.addEntry({
-        type: 'species',
-        icon: founderSpecies.carnivory > 0.35 ? '⚔️' : (founderSpecies.adhesion > 0.6 ? '🪸' : '🧬'),
-        badgeEn: `🌅 EVOLUTIONARY LEAP • DAY ${dayNumber}`,
-        badgeRu: `🌅 ЭВОЛЮЦИОННЫЙ СКАЧОК • ДЕНЬ ${dayNumber}`,
-        speciesId: founderSpecies.id,
-        species: {
-          id: founderSpecies.id,
-          hue: founderSpecies.hue,
-          size: founderSpecies.size,
-          carnivory: founderSpecies.carnivory,
-          speedMax: founderSpecies.speedMax,
-          nameLa: founderSpecies.nameLa,
-          nameRu: founderSpecies.nameRu,
-          nameEn: founderSpecies.nameEn
-        },
-        titleEn: `🌅 Day ${dayNumber}: ${leap.atlasChronicle?.titleEn || founderSpecies.nameEn}`,
-        titleRu: `🌅 День ${dayNumber}: ${leap.atlasChronicle?.titleRu || founderSpecies.nameRu}`,
-        contentEn: `${founderSpecies.nameEn} (${founderSpecies.nameLa}): ${spec.storyEn || 'Adaptive counter-species emerged.'}\n\nGeological shift: ${wIntervention.nameEn || 'Habitat shift'} formed.`,
-        contentRu: `«${founderSpecies.nameRu}» (${founderSpecies.nameLa}): ${spec.storyRu || 'Зарожден новый адаптивный вид.'}\n\nГеографический сдвиг: возник объект «${wIntervention.nameRu || 'Новый биотоп'}».`,
-        insightEn: leap.atlasChronicle?.summaryEn || 'Autonomous evolution generated novel biodiversity.',
-        insightRu: leap.atlasChronicle?.summaryRu || 'Автономная эволюция создала новую ветвь жизни и биотоп.',
-        timestamp: Date.now()
-      });
-
-      // 4. Record Daily Atlas entry with enriched AI chronicle
-      this.atlas.recordDay(dayNumber, false, leap);
-
-    } catch (err) {
-      console.warn(`[Engine] Daily evolution failed for Day ${dayNumber}:`, err.message);
-      this.atlas.recordDay(dayNumber);
-    } finally {
-      this.dailyEvolutionBusy = false;
-    }
+  // Daily observation can propose one bounded trial; only normal vacant slots
+  // admit founders. It never creates free food, replacement bodies or geology.
+  async executeDailyEvolution(dayNumber) {
+    if(this.dailyEvolutionBusy||!Number.isSafeInteger(dayNumber)||dayNumber<=this.atlas.lastRecordedDay)return;
+    this.dailyEvolutionBusy=true;
+    try {
+      const trial=await this.planExternalTrial(dayNumber,'daily');
+      this.publishTrialPlan(trial);
+      const stats=this.getStats();
+      await this.atlas.recordDay(dayNumber,false,{
+        titleEn:`Day ${dayNumber}: field observations`,titleRu:`День ${dayNumber}: полевые наблюдения`,
+        summaryEn:`Observed ${stats.organismCount} living organisms across ${stats.speciesCount} registered living morphs. ${trial?'An external founder trial is queued; no founders have been released yet.':'No new external trial was queued.'} Establishment and future diversity are not assumed.`,
+        summaryRu:`Наблюдается ${stats.organismCount} живых организмов в ${stats.speciesCount} зарегистрированных живых морфах. ${trial?'Внешнее испытание основателей поставлено в очередь; особи ещё не выпущены.':'Новое внешнее испытание не назначено.'} Приживаемость и будущее разнообразие заранее не предполагаются.`});
+      this.persistence.saveSnapshot(this);
+    }catch(error){console.warn('[Engine] Daily observation failed:',error.message);await this.atlas.recordDay(dayNumber);}
+    finally{this.dailyEvolutionBusy=false;}
   }
 
   // Pack low-latency 10 Hz broadcast packet for clients
@@ -935,8 +752,13 @@ export class SimulationEngine {
   }
 
   getEcologyState() {
+    const counts=new Map();let energy=0;
+    for(const o of this.organisms){counts.set(o.speciesId,(counts.get(o.speciesId)??0)+1);energy+=o.energy;}
+    const n=this.organisms.length,H=[...counts.values()].reduce((sum,k)=>sum-k/Math.max(1,n)*Math.log(k/Math.max(1,n)),0);
     return {epoch:this.ecologyEpoch,plants:this.algae.isles.length,floraBirths:this.algae.totals.births,floraDeaths:this.algae.totals.deaths,
-      biomass:Math.round(this.algae.isles.reduce((sum,p)=>sum+p.biomass,0)),remains:this.remains.getStats()};
+      biomass:Math.round(this.algae.isles.reduce((sum,p)=>sum+p.biomass,0)),remains:this.remains.getStats(),
+      selection:{livingSpecies:counts.size,effectiveSpecies:n?Math.round(Math.exp(H)*100)/100:0,dominance:Math.round(Math.max(0,...counts.values())/Math.max(1,n)*100),meanEnergy:Math.round(energy/Math.max(1,n))},
+      introductions:this.introductions.summary(this)};
   }
 
   // Every animal death leaves a bounded, finite reserve. No instantaneous organic

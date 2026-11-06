@@ -915,30 +915,30 @@ JSON format ONLY:
     return fallback;
   }
 
-  // Autonomous AI Evolutionary Demiurge: daily leap inventing novel species, world changes, and atlas chronicle
+  // A bounded external hypothesis; the engine measures its actual descendants.
   async engineerDailyEvolution(dayNumber, stats = {}) {
     if (CONFIG.VENICE_API_KEY) {
       try {
         const dominantName = stats.dominantSpeciesNameRu || 'Пастбищник';
         const dominantCount = stats.dominantCount || 0;
-        const totalPop = stats.organismCount || 280;
+        const totalPop = stats.organismCount ?? 0;
         const topHunter = stats.topPredatorNameRu || 'Охотники малочисленны';
 
-        const prompt = `You are the Autonomous Evolutionary Demiurge and Astrobiologist observing the living microscopic ocean AETHEON.
+        const prompt = `You are an astrobiologist proposing an experiment in the living microscopic ocean AETHEON.
 It is Day ${dayNumber} in the droplet biosphere.
 CURRENT ECOLOGICAL STATE:
 - Total living organisms: ${totalPop}
-- Registered species: ${stats.speciesCount || 40}
+- Registered living morphs: ${stats.speciesCount ?? 0}
 - Dominant species: "${dominantName}" (${dominantCount} organisms, ~${Math.round((dominantCount / Math.max(1, totalPop)) * 100)}% of the ocean!)
 - Apex predator: "${topHunter}"
-- Reef coverage: ${stats.reefCoverage || 16}%
-- Living flora thickets: ${stats.algaeCount || 32}
+- Reef coverage: ${stats.reefCoverage ?? 0}%
+- Living flora thickets: ${stats.algaeCount ?? 0}
 
 TASK FOR DAY ${dayNumber}:
-The ecosystem needs a major daily evolutionary leap to break stagnation, introduce rich biological diversity, and reshape the physical landscape ("разнообразие мира и организмов").
+Propose one bounded founder experiment. This is a hypothesis, not observed evolution or guaranteed survival. Existing organisms will not be replaced and no free food or geological formations will be added.
 1. Design a brand-new, exotic adaptive counter-species tailored to fill an unexploited ecological niche (e.g. agile reef hunter, armored detritivore, luminescent abyssal filterer, or symbiotic colonial crawler). Choose a vivid hue contrasting with green/cyan!
-2. Design a physical WORLD INTERVENTION: reshape the droplet by introducing a new geological or botanical formation in one of the quadrants (a thermal fumarole, micro-algae grove, or bio-calcite reef shelf).
-3. Write a poetic David Attenborough / Stanislaw Lem style Chronicle entry for the Daily World Atlas documenting this evolutionary breakthrough.
+2. Account for tradeoffs: shell reduces damage but costs propulsion and upkeep; efficient food conversion trades uptake speed for yield; founders start with ordinary energy and must win vacant slots.
+3. Describe the intended niche and why the lineage might fail. Do not claim that an introduction has already happened or established itself.
 
 OUTPUT STRICT VALID JSON ONLY (NO markdown formatting, NO extra commentary):
 {
@@ -959,27 +959,17 @@ OUTPUT STRICT VALID JSON ONLY (NO markdown formatting, NO extra commentary):
     "storyRu": "2-3 vivid sentences in Russian in David Attenborough style about its adaptations and survival strategy.",
     "storyEn": "2-3 vivid sentences in English."
   },
-  "worldIntervention": {
-    "type": "fumarole" OR "algae_grove" OR "calcite_reef",
-    "nameRu": "Poetic feature name in Russian (e.g. 'Аметистовый гейзер', 'Лазурная водорослевая заводь', 'Коралловая терраса')",
-    "nameEn": "Poetic feature name in English",
-    "quadrant": "NW" OR "NE" OR "SW" OR "SE" OR "DEEP_SOUTH" OR "NORTH_RIM" OR "EAST_SHELF" OR "WEST_TRENCH",
-    "hue": number between 0.0 and 1.0,
-    "power": number between 0.6 and 0.9,
-    "storyRu": "2 sentences in Russian about how this physical formation opened up a new resource oasis.",
-    "storyEn": "2 sentences in English."
-  },
   "atlasChronicle": {
     "titleRu": "Chapter title in Russian (e.g. 'День ${dayNumber}: Пробуждение Аметистовых Глубин')",
     "titleEn": "Chapter title in English",
-    "summaryRu": "3-4 sentence documentary monograph for the Daily World Atlas celebrating the evolutionary breakthrough.",
-    "summaryEn": "3-4 sentence monograph in English."
+    "summaryRu": "A short proposed experiment in Russian, including a possible failure; no claimed breakthrough.",
+    "summaryEn": "A short proposed experiment in English, including a possible failure; no claimed breakthrough."
   }
 }`;
 
         const res = await this.queryVeniceAI({ prompt });
-        if (res && res.novelSpecies && res.novelSpecies.nameRu && res.worldIntervention && res.atlasChronicle) {
-          console.log(`[AI Naturalist] Venice AI designed Daily Evolution for Day ${dayNumber}: «${res.novelSpecies.nameRu}» & «${res.worldIntervention.nameRu}»`);
+        if (res && res.novelSpecies && res.novelSpecies.nameRu && res.atlasChronicle) {
+          console.log(`[AI Naturalist] Venice AI designed Daily Evolution for Day ${dayNumber}: «${res.novelSpecies.nameRu}»`);
           return {
             ...res,
             aiGenerated: true

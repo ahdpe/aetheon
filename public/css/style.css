@@ -3949,7 +3949,7 @@ body.mode-lab .ocean-welcome { top:154px; }
 .ecology-dialog .family-metrics {grid-template-columns:repeat(3,1fr);}
 .ecology-dialog h3 {margin-top:26px;color:#b9f5d5;}
 .ecology-dialog>p {color:#b7cbc9;}
-.ecology-traits {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0;}
+.ecology-traits {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:20px 0;}
 .ecology-traits>div,.ecology-habitats>div {padding:14px;border-radius:14px;border:1px solid rgba(94,234,212,.14);background:rgba(25,62,58,.2);}
 .ecology-traits p,.ecology-habitats p {margin:5px 0 0;font-size:13px;color:#b8ccc7;}
 .ecology-habitats {display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin:24px 0;}
@@ -4078,3 +4078,11 @@ body.mode-lab .nursery-button {top:150px;}
  .nursery-dialog {padding:18px;scroll-padding-top:185px;}.nursery-dialog .family-header h2 {font-size:23px;}
  .nursery-slider {padding:10px 0;}.nursery-trial-metrics {grid-template-columns:repeat(2,1fr);}
 }
+
+.ecology-dialog .selection-metrics {grid-template-columns:repeat(4,minmax(0,1fr));}
+.ecology-dialog .family-metrics>div {min-width:0;overflow-wrap:anywhere;}
+.ecology-trials .anatomy-card {overflow-wrap:anywhere;}
+.ecology-trials .anatomy-card>small {display:block;margin-top:5px;}
+.ecology-traits>div {min-width:0;overflow-wrap:anywhere;}
+@media(max-width:640px){.ecology-dialog .selection-metrics{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:380px){.ecology-traits{grid-template-columns:1fr;}}

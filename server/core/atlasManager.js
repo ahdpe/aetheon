@@ -194,16 +194,16 @@ export class AtlasManager {
     const svgMap = this.generateTopographicMapSvg(dayIndex);
     const dateFormatted = new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 
-    let titleEn = customData?.titleEn || customData?.atlasChronicle?.titleEn || `Day ${dayIndex}: The Great Biosphere Expansion`;
-    let titleRu = customData?.titleRu || customData?.atlasChronicle?.titleRu || `День ${dayIndex}: Экспансия Биосферы и Рост Рифов`;
-    let summaryEn = customData?.summaryEn || customData?.atlasChronicle?.summaryEn || `A pivotal 24-hour cycle in the droplet. The population sustained ${stats.organismCount ?? 280} living entities across ${stats.speciesCount ?? 40} stabilized species. Mineral calcite precipitation covered ${stats.reefCoverage ?? 16}% of the manifold, channeling hydrothermal currents into sheltered nurseries.`;
-    let summaryRu = customData?.summaryRu || customData?.atlasChronicle?.summaryRu || `Знаменательный 24-часовой цикл в микрокапле. Популяция удерживает ${stats.organismCount ?? 280} живых особей в ${stats.speciesCount ?? 40} стабилизировавшихся видах. Био-кальцитовые рифы покрыли ${stats.reefCoverage ?? 16}% дна, направляя теплые минеральные шлейфы в защищенные лагуны.`;
+    let titleEn = customData?.titleEn || customData?.atlasChronicle?.titleEn || `Day ${dayIndex}: Field observations`;
+    let titleRu = customData?.titleRu || customData?.atlasChronicle?.titleRu || `День ${dayIndex}: Полевые наблюдения`;
+    let summaryEn = customData?.summaryEn || customData?.atlasChronicle?.summaryEn || `Observed ${stats.organismCount ?? 0} living organisms across ${stats.speciesCount ?? 0} registered living morphs. Reef coverage is ${stats.reefCoverage ?? 0}%. These measurements do not establish long term diversity or the success of introduced lineages.`;
+    let summaryRu = customData?.summaryRu || customData?.atlasChronicle?.summaryRu || `Наблюдается ${stats.organismCount ?? 0} живых организмов в ${stats.speciesCount ?? 0} зарегистрированных живых морфах. Покрытие рифами — ${stats.reefCoverage ?? 0}%. Эти измерения ещё не доказывают устойчивость разнообразия или приживаемость введённых линий.`;
 
     if (dayIndex === 1 && !customData) {
       titleEn = `Day I: Genesis & The Primordial Dawn`;
       titleRu = `День I: Генезис и Первичный Рассвет`;
-      summaryEn = `The microscopic droplet sparked into life around five hydrothermal mineral hearths. The first autotrophic grazers colonized the thermal plumes, initiating bio-calcite mineral excretion and giving rise to the very first multicellular superorganisms and solitary apex hunters.`;
-      summaryRu = `Микроскопическая капля ожила вокруг пяти гидротермальных очагов. Первые миролюбивые пастбищники заселили теплые минеральные струи, положив начало биокальцитовым рифам, первым многоклеточным колониям и ловким охотникам глубин.`;
+      summaryEn = `The shared ocean begins with ${stats.organismCount ?? 0} organisms and ${this.engine.grid.vents.length} mineral sources. Inherited traits, feeding, predation and local conditions will shape its future. New ecological structures have yet to be observed.`;
+      summaryRu = `Общий океан начинает жизнь с ${stats.organismCount ?? 0} организмами и ${this.engine.grid.vents.length} минеральными источниками. Его будущее определят наследуемые признаки, питание, охота и местные условия. Новые экологические структуры ещё предстоит наблюдать.`;
     }
 
     const entry = {
@@ -255,7 +255,6 @@ export class AtlasManager {
     const currentDay = Math.floor(ageSeconds / 86400) + 1;
 
     if (currentDay > this.lastRecordedDay) {
-      this.lastRecordedDay = currentDay;
       if (this.engine.executeDailyEvolution) {
         this.engine.executeDailyEvolution(currentDay);
       } else {

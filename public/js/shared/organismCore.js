@@ -1,6 +1,7 @@
 import { completeGenome, developBody } from './anatomy.js';
 import { sampleHabitat } from './habitats.js';
 import { MOTION } from './motion.js';
+import {dissolvedFeeding} from './metabolism.js';
 
 export function createOrganismClass(CONFIG, random) {
 let nextOrganismId = 1;
@@ -499,7 +500,7 @@ class Organism {
 
     // Graze nutrients from the chemical substrate (grazers or hungry carnivores)
     if (this.carnivory < 0.85 || this.energy < 75.0) {
-      const intakeLimit = Math.max(0.12, (1.0 - this.carnivory * 0.55)) * (this.size * 0.22) * this.body.feeding;
+      const {intakeLimit,yieldPerUnit}=dissolvedFeeding(this,CONFIG.MAX_ORGANISM_ENERGY);
       const consumed = grid.consumeAndExcrete(
         this.x, 
         this.y, 
@@ -507,7 +508,7 @@ class Organism {
         0.3, // waste ratio
         0.06 * ciliaryPulse // luminescence signal
       );
-      this.energy += consumed * 5.4 * this.genome.metabolismEfficiency * Math.max(0.20, Math.pow(Math.max(0.08, 1.0 - this.carnivory * 0.75), 1.6));
+      this.energy += consumed * yieldPerUnit;
 
       // Filter-feeders and grazers continuously precipitate mineral grains
       if (grid.depositSubstrate && this.carnivory < 0.35 && consumed > 0.04) {
@@ -659,6 +660,7 @@ class Organism {
       this.id,
       speciesId
     );
+    if(this.introductionTrialId)child.introductionTrialId=this.introductionTrialId;
 
     // Epigenetic inheritance: if parent was actively steered/piloted by a visitor or belongs to an avatar lineage
     if (this.isAvatarLineage || this.pilotedTicks > 120 || this.dynastyName) {
