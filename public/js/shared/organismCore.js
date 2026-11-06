@@ -80,7 +80,7 @@ class Organism {
       chemotaxisWaste: -0.6 + (random() - 0.5) * 0.4, // usually avoid waste
       ciliaryFrequency: 0.15 + random() * 0.35,
       phaseCoupling: random() * 0.8,
-      splitThreshold: isPredator ? 220.0 + random() * 40 : 80.0 + random() * 30,
+      splitThreshold: isPredator ? 130.0 + random() * 35 : 85.0 + random() * 30,
       metabolismEfficiency: 0.9 + random() * 0.25,
       mutationRate: 0.05 + random() * 0.05,
       adhesion: isPredator ? random() * 0.35 : 0.3 + random() * 0.6,
@@ -509,10 +509,11 @@ class Organism {
     // Graze nutrients from the chemical substrate (grazers or hungry carnivores)
     if (this.carnivory < 0.85 || this.energy < 75.0) {
       const {intakeLimit,yieldPerUnit}=dissolvedFeeding(this,CONFIG.MAX_ORGANISM_ENERGY);
+      const effectiveLimit = this.panicTicks > 0 ? intakeLimit * 0.35 : intakeLimit;
       const consumed = grid.consumeAndExcrete(
         this.x, 
         this.y, 
-        intakeLimit, 
+        effectiveLimit, 
         0.3, // waste ratio
         0.06 * ciliaryPulse // luminescence signal
       );
@@ -580,7 +581,7 @@ class Organism {
       // Check if prey can be swallowed whole: if hunter is 25% larger, or prey is wounded (<48 energy), or 40% fatal grab
       const cover=sedimentCover(grid?.terrain?.sample(prey.x,prey.y),this,prey);
       const armor = (prey.body?.shell ?? 0)+cover;
-      const canSwallowWhole = this.size > prey.size * (1.25 + armor * 0.8) || prey.energy < 18 * (1 - armor * 0.5);
+      const canSwallowWhole = this.size > prey.size * (1.25 + armor * 0.8) || prey.energy < 42 * (1 - armor * 0.5);
 
       if (canSwallowWhole) {
         // Full ingestion / kill!
@@ -600,7 +601,7 @@ class Organism {
         return { killed: true, preyId: prey.id };
       } else {
         // Predatory strike & substantial bite
-        const exposedBite=(12 + this.size * 1.5) * (prey.body?.damageTaken ?? 1);
+        const exposedBite=(16 + this.size * 2.0) * (prey.body?.damageTaken ?? 1);
         const bite = Math.min(Math.max(0, prey.energy), exposedBite*(1-cover));
         grid.seabed?.recordShelter(Math.min(Math.max(0,prey.energy),exposedBite)-bite);
         prey.energy -= bite;
@@ -644,6 +645,7 @@ class Organism {
 
   // Perform Mitosis: returns new child Organism
   reproduce(speciesId, mutationMultiplier = 1.0) {
+    const parentPreEnergy = this.energy;
     this.energy *= 0.48; // Split energy between parent and child
     this.childrenCount++;
 
@@ -672,6 +674,8 @@ class Organism {
       this.id,
       speciesId
     );
+    child.energy = Math.max(25.0, Math.min(CONFIG.MAX_ORGANISM_ENERGY * 0.48, parentPreEnergy * 0.48));
+    this.energy = Math.max(25.0, parentPreEnergy * 0.48);
     if(this.introductionTrialId)child.introductionTrialId=this.introductionTrialId;
 
     // Epigenetic inheritance: if parent was actively steered/piloted by a visitor or belongs to an avatar lineage

@@ -322,7 +322,8 @@ class ChemicalGrid {
     const w11 = fx * fy;
 
     const avail = this.nutrients[i00] * w00 + this.nutrients[i10] * w10 + this.nutrients[i01] * w01 + this.nutrients[i11] * w11;
-    const consumed = Math.min(avail, amount);
+    const kineticRate = avail / (avail + 0.5);
+    const consumed = Math.min(avail, amount * kineticRate);
 
     if (consumed > 0 && avail > 0) {
       const frac = consumed / avail;

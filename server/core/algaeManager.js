@@ -34,7 +34,7 @@ export class AlgaeManager {
   graze(p,org) {
     if(org.carnivory>=0.4 || org.energy>=CONFIG.MAX_ORGANISM_ENERGY) return 0;
     const efficiency=3.2*(1-p.genome.defense*0.65)*(1-org.carnivory)**2;
-    const bite=Math.min(p.biomass,0.10*(org.body?.feeding??1),(CONFIG.MAX_ORGANISM_ENERGY-org.energy)/efficiency);
+    const bite=Math.min(p.biomass,0.28*(org.body?.feeding??1),(CONFIG.MAX_ORGANISM_ENERGY-org.energy)/efficiency);
     p.biomass-=bite;org.energy+=bite*efficiency;this.totals.grazed+=bite;
     this.develop(p);return bite;
   }

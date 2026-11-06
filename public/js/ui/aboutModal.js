@@ -583,7 +583,16 @@ export class AboutModal {
               P<sub>strike</sub> = clamp(0.35 + 0.40 · (s<sub>pred</sub> − s<sub>prey</sub>) / s<sub>pred</sub>, &nbsp; 0.15, &nbsp; 0.85)
             </div>
             <div class="formula-notes">
-              При успешной атаке хищник усваивает 70% энергии жертвы, а 30% рассеивается в воду в виде облака минерального детрита.
+              При успешной атаке хищник усваивает 75% энергии жертвы, а 25% переходит в некро-каркас. Раненые жертвы (энергия ниже 42) могут быть поглощены целиком.
+            </div>
+          </div>
+          <div class="formula-box">
+            <div class="formula-label">КИНЕТИКА МИХАЭЛИСА-МЕНТЕН И ПИТАНИЕ (MICHAELIS-MENTEN RESOURCE UPTAKE):</div>
+            <div class="math-eq">
+              v<sub>uptake</sub> = v<sub>max</sub> · [N] / ([N] + K<sub>m</sub>), &nbsp; K<sub>m</sub> = 0.50
+            </div>
+            <div class="formula-notes">
+              Скорость поглощения растворенных нутриентов насыщается при высокой концентрации и резко падает при истощении локального пятна, создавая локальную конкуренцию за ресурсы. Травма от укуса хищника временно подавляет мембранное питание на 65% во время панического спринта, а деление клеток сохраняет суммарную биомассу без паразитной генерации свободной энергии.
             </div>
           </div>
         </article>
@@ -950,6 +959,18 @@ export class AboutModal {
             <div class="formula-label">PREDATORY STRIKE PROBABILITY:</div>
             <div class="math-eq">
               P<sub>strike</sub> = clamp(0.35 + 0.40 · (s<sub>pred</sub> − s<sub>prey</sub>) / s<sub>pred</sub>, &nbsp; 0.15, &nbsp; 0.85)
+            </div>
+            <div class="formula-notes">
+              Successful strikes transfer 75% of prey energy to the predator, retaining 25% in the carcass. Wounded prey (&lt;42 energy) can be swallowed whole.
+            </div>
+          </div>
+          <div class="formula-box">
+            <div class="formula-label">MICHAELIS-MENTEN UPTAKE & TROPHIC RESOURCE COMPETITION:</div>
+            <div class="math-eq">
+              v<sub>uptake</sub> = v<sub>max</sub> · [N] / ([N] + K<sub>m</sub>), &nbsp; K<sub>m</sub> = 0.50
+            </div>
+            <div class="formula-notes">
+              Dissolved nutrient uptake saturates at high ambient concentrations and declines steeply in depleted patches, driving genuine spatial resource competition. Predatory bite trauma forces wounded prey into a panic burst and suppresses passive membrane uptake by 65%, preventing instant regeneration, while cell mitosis strictly conserves parental energy without free-energy subsidies.
             </div>
           </div>
         </article>
