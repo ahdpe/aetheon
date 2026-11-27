@@ -1,3 +1,4 @@
+import { bladeSections } from '../gl/forest.js';
 import * as THREE from '../lib/three.module.js';
 import { OCEAN_GEOMETRY } from '../shared/habitats.js';
 import {TerrainField} from '../shared/terrain.js';
@@ -41,7 +42,7 @@ export class DiveEnvironment {
     // Dynamic Phytobenthic Algae Sanctuaries
     this.algaeIsles = [];
     this.algaeFrondsGroup = null;
-    this.algaeFrondMeshes = [];
+    this.groveMeshes = new Map();
     this.algaeBubbles = null;
 
     // Dynamic 3D Biogenic Coral Reefs & Sanctuaries
@@ -286,25 +287,19 @@ export class DiveEnvironment {
 
   updateAlgae(rawAlgae) {
     if (!rawAlgae || !Array.isArray(rawAlgae)) return;
-    const changed = this.algaeIsles.map(p=>p.id).join(',') !== rawAlgae.map(p=>p.id).join(',');
     this.algaeIsles = rawAlgae;
     if (!this.algaeFrondsGroup) {
       this.algaeFrondsGroup = new THREE.Group();
       this.scene.add(this.algaeFrondsGroup);
-      this.setupAlgaeFronds();
-      this.setupAlgaeBubbles();
-    } else if(changed) this.setupAlgaeFronds();
+    }
+    this.updateGroveMeshes(rawAlgae);
+    if (!this.algaeBubbles && rawAlgae.length) this.setupAlgaeBubbles();
     if(this.algaeBubbles) {
       this.algaeBubbles.mesh.visible=rawAlgae.length>0;
       for(let i=0;i<this.algaeBubbles.velocities.length && rawAlgae.length;i++) {
         const p=rawAlgae[i%rawAlgae.length],v=this.algaeBubbles.velocities[i];
         v.centerX=p.x-OCEAN_GEOMETRY.cx;v.centerZ=p.y-OCEAN_GEOMETRY.cy;v.isleRadius=p.r*0.75;
       }
-    }
-    const byId=new Map(rawAlgae.map(p=>[p.id,p]));
-    for(const f of this.algaeFrondMeshes) {
-      const p=byId.get(f.isleId);
-      if(p) {const scale=p.r/f.initialRadius;f.mesh.scale.set(scale,Math.max(0.15,p.d),scale);f.mesh.material.opacity=0.3+0.55*p.d;}
     }
   }
 
@@ -544,73 +539,46 @@ export class DiveEnvironment {
     }
   }
 
-  setupAlgaeFronds() {
-    if (!this.algaeFrondsGroup) return;
-
-    while (this.algaeFrondsGroup.children.length > 0) {
-      const child = this.algaeFrondsGroup.children[0];
-      this.algaeFrondsGroup.remove(child);
-      if (child.geometry) child.geometry.dispose();
-      child.material?.dispose();
-    }
-    this.algaeFrondMeshes = [];
-
-    const kelpMat = new THREE.MeshStandardMaterial({
-      color: 0x10b981,
-      emissive: 0x065f46,
-      emissiveIntensity: 0.45,
-      roughness: 0.65,
-      metalness: 0.1,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false
-    });
-
-    const ribbonWidth = 3.2;
-    const ribbonHeight = 24.0;
-    const segsY = 7;
-
-    for (let i = 0; i < this.algaeIsles.length; i++) {
-      const isle = this.algaeIsles[i];
-      const centerX = (isle.x ?? OCEAN_GEOMETRY.cx) - OCEAN_GEOMETRY.cx;
-      const centerZ = (isle.y ?? OCEAN_GEOMETRY.cy) - OCEAN_GEOMETRY.cy;
-      const rawR = Number(isle.r !== undefined ? isle.r : (isle.radius || 40));
-      const isleR = rawR * 0.72;
-      const frondCount = Math.min(9, Math.max(6, Math.floor(((isle.f || isle.frondCount || 12)) * 0.6)));
-
-      for (let f = 0; f < frondCount; f++) {
-        const angle = (f / frondCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
-        const dist = (0.2 + 0.75 * Math.sqrt(Math.random())) * isleR;
-        const fx = centerX + Math.cos(angle) * dist;
-        const fz = centerZ + Math.sin(angle) * dist;
-
-        const height=ribbonHeight*(0.4+(isle.height??0.6));
-        const geo = new THREE.PlaneGeometry(ribbonWidth*(0.5+(isle.branching??0.5)),height,1,segsY);
-        geo.translate(0,height*0.5,0);
-
-        const pos = geo.attributes.position;
-        const basePositions = new Float32Array(pos.array.length);
-        basePositions.set(pos.array);
-
-        const mat=kelpMat.clone();mat.color.setHSL(isle.h??0.4,0.7,0.4);
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(fx, -15.5, fz);
-        mesh.rotation.y = Math.random() * Math.PI * 2;
-        this.algaeFrondsGroup.add(mesh);
-
-        this.algaeFrondMeshes.push({
-          mesh,
-          isleId:isle.id,initialRadius:rawR,
-          geo,
-          basePositions,
-          phase: Math.random() * Math.PI * 2 + i * 0.8,
-          swaySpeed: 0.0018 + Math.random() * 0.0008,
-          swayAmp: 2.4 + Math.random() * 1.8
-        });
+  updateGroveMeshes(plants) {
+    const live = new Set();
+    for (const p of plants) {
+      if (!p.shoots?.length) continue;
+      live.add(p.id);
+      const signature = JSON.stringify(p.shoots);
+      const x=p.x-OCEAN_GEOMETRY.cx, z=p.y-OCEAN_GEOMETRY.cy;
+      const old=this.groveMeshes.get(p.id);
+      if (old) old.mesh.position.y=this.getFloorHeight(x,z)+0.3;
+      if (old?.signature===signature) continue;
+      const positions=[],colors=[],indices=[],levels=[];
+      const pigment = new THREE.Color();
+      for(let i=0;i<p.shoots.length;i++) {
+        const [parent,ex,ey]=p.shoots[i],rows=bladeSections(p,i);
+        const from=levels[parent]??0;
+        const height=from+Math.hypot(ex-rows[0].cx,ey-rows[0].cy)*(0.18+0.55*p.height);
+        levels.push(height);
+        for(const [j,v] of rows.entries()) {
+          const mid=from+(height-from)*v.t;
+          const fold=(0.2+p.shoots[i][3]*0.016)*Math.sin(Math.PI*v.t);
+          const k=positions.length/3;
+          positions.push(v.lx,mid,v.ly,v.cx,mid+fold,v.cy,v.rx,mid-fold*0.3,v.ry);
+          for(const l of [0.40,0.73,0.52]) {
+            pigment.setHSL(p.h,0.62,l);colors.push(pigment.r,pigment.g,pigment.b);
+          }
+          if(j) indices.push(k-3,k,k-2,k,k+1,k-2,k-2,k+1,k-1,k+1,k+2,k-1);
+        }
       }
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+      geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+      geo.setIndex(indices);
+      const mesh=old?.mesh ?? new THREE.Mesh(geo,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}));
+      if(old) {mesh.geometry.dispose();mesh.geometry=geo;} else this.algaeFrondsGroup.add(mesh);
+      mesh.position.set(x,this.getFloorHeight(x,z)+0.3,z);
+      this.groveMeshes.set(p.id,{mesh,signature});
     }
-    kelpMat.dispose();
+    for(const [id,{mesh}] of this.groveMeshes) if(!live.has(id)) {
+      this.algaeFrondsGroup.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();this.groveMeshes.delete(id);
+    }
   }
 
   setupAlgaeBubbles() {
@@ -769,49 +737,6 @@ export class DiveEnvironment {
           ctx.arc(rx + Math.cos(armAngle) * aLen, rz + Math.sin(armAngle) * aLen, 1.8, 0, Math.PI * 2);
           ctx.fill();
         }
-      }
-    }
-
-    // 2.7. Draw Phytobenthic Algae Thickets & Sanctuaries
-    if (this.algaeIsles && this.algaeIsles.length > 0) {
-      for (let a = 0; a < this.algaeIsles.length; a++) {
-        const isle = this.algaeIsles[a];
-        const isleRadius = Number(isle.r !== undefined ? isle.r : (isle.radius || 40));
-        const ax = ((isle.x || 0) / this.worldSize) * w;
-        const az = ((isle.y || 0) / this.worldSize) * h;
-        const ar = Math.max(16, (isleRadius / this.worldSize) * w * 1.35);
-        if (!Number.isFinite(ax) || !Number.isFinite(az) || !Number.isFinite(ar) || ar <= 0) continue;
-
-        const aGrad = ctx.createRadialGradient(ax, az, 2, ax, az, ar);
-        aGrad.addColorStop(0, 'rgba(16, 185, 129, 0.88)');
-        aGrad.addColorStop(0.45, 'rgba(5, 150, 105, 0.60)');
-        aGrad.addColorStop(0.75, 'rgba(4, 120, 87, 0.25)');
-        aGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-
-        ctx.save();
-        ctx.fillStyle = aGrad;
-        ctx.beginPath();
-        ctx.arc(ax, az, ar, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Frond filaments radiating outward
-        ctx.strokeStyle = 'rgba(52, 211, 153, 0.55)';
-        ctx.lineWidth = 1.5;
-        const fCount = isle.f || isle.frondCount || 12;
-        for (let f = 0; f < fCount; f++) {
-          const angle = (f / fCount) * Math.PI * 2;
-          const flen = ar * (0.65 + (f % 3) * 0.18);
-          ctx.beginPath();
-          ctx.moveTo(ax, az);
-          ctx.quadraticCurveTo(
-            ax + Math.cos(angle + 0.3) * (flen * 0.6),
-            az + Math.sin(angle + 0.3) * (flen * 0.6),
-            ax + Math.cos(angle) * flen,
-            az + Math.sin(angle) * flen
-          );
-          ctx.stroke();
-        }
-        ctx.restore();
       }
     }
 
@@ -1111,16 +1036,6 @@ export class DiveEnvironment {
           const cs = 1.0 + pulse * 0.05;
           vh.coreDome.scale.set(cs, cs, cs);
         }
-      }
-    }
-
-    // 1.85. Animate swaying phytobenthic kelp ribbons (GPU mesh rotation, zero CPU buffer uploads)
-    if (this.algaeFrondMeshes && this.algaeFrondMeshes.length > 0) {
-      for (let i = 0; i < this.algaeFrondMeshes.length; i++) {
-        const frond = this.algaeFrondMeshes[i];
-        const timePhase = time * frond.swaySpeed + frond.phase;
-        frond.mesh.rotation.z = Math.sin(timePhase) * 0.15;
-        frond.mesh.rotation.x = Math.cos(timePhase * 0.85) * 0.08;
       }
     }
 

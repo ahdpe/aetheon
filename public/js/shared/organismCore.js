@@ -119,7 +119,7 @@ class Organism {
   }
 
   // Step 10 Hz physics, chemistry, Kuramoto oscillator, and metabolism
-  step(grid, nearbyNeighbors, nutrientBlooms = [], effectiveRadius = null, tempFactor = 1.0, remains = null) {
+  step(grid, nearbyNeighbors, nutrientBlooms = [], effectiveRadius = null, tempFactor = 1.0, remains = null, flora = null) {
     const fromX=this.x,fromY=this.y;
     this.age++;
     if (this.attackCooldown > 0) this.attackCooldown--;
@@ -343,9 +343,11 @@ class Organism {
 
     // Apply pursuit force if prey is near (tactical predictive intercept)
     const huntThreshold = Math.max(55.0, this.size * 8.0);
+    let pursuitScreen=0;
     if (nearestPrey && nearestPrey.d < huntThreshold) {
+      pursuitScreen=flora?.pursuitScreen(this,nearestPrey.org) ?? 0;
       const huntUrgency = 1.0 - (nearestPrey.d / huntThreshold);
-      const huntForce = 4.2 + huntUrgency * 3.5; // up to 7.7 pursuit force!
+      const huntForce = (4.2 + huntUrgency * 3.5) * (1-0.8*pursuitScreen); // up to 7.7 pursuit force!
 
       let chaseX = nearestPrey.dx;
       let chaseY = nearestPrey.dy;
@@ -457,7 +459,7 @@ class Organism {
     // Predatory hunting sprint: predator surges forward during pursuit
     const isHunting = this.carnivory > 0.35 && nearestPrey && nearestPrey.d < huntThreshold;
     if (isHunting) {
-      speedMultiplier += 0.85;
+      speedMultiplier = (speedMultiplier + 0.85) * (1-0.93*pursuitScreen);
       this.phase += 0.06;
     }
 
@@ -479,6 +481,7 @@ class Organism {
     this.vx *= 0.98;
     this.vy *= 0.98;
 
+    flora?.resistMotion(this);
     this.x += this.vx;
     this.y += this.vy;
 
@@ -556,14 +559,10 @@ class Organism {
     if (prey.isDead()) return false;
     if (dx * dx + dy * dy <= contactDist * contactDist) {
       this.attackCooldown = 8;
-      // 1. Algae Sanctuary / Kelp Thicket Evasion: 35% evasion chance if inside algae grove
-      if (algaeManager && algaeManager.isInsideShelter) {
-        const shelter = algaeManager.isInsideShelter(prey.x, prey.y);
-        if (shelter && random() < 0.35 * shelter.density * (0.4 + 0.6 * shelter.genome.branching)) {
-          this.vx *= 0.7;
-          this.vy *= 0.7;
-          return false;
-        }
+      if (algaeManager?.strikeObstructed(this, prey)) {
+        this.vx *= 0.7;
+        this.vy *= 0.7;
+        return false;
       }
 
       // 2. Reef shelter evasion: 25% evasion chance if inside reef crevice

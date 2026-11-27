@@ -167,7 +167,7 @@ export class SimulationEngine {
       this.spatialHash.query(org.x, org.y, senseRadius, this.neighborScratch);
       
       // Step organism physics, metabolism, and food sensing (with climate constraints)
-      org.step(this.grid, this.neighborScratch, this.nutrientBlooms, effRadius, tempFactor, this.remains);
+      org.step(this.grid, this.neighborScratch, this.nutrientBlooms, effRadius, tempFactor, this.remains, this.algae);
 
       if (org.isDead()) { deadSet.add(org.id); this.handleOrganismDeath(org,false); continue; }
 

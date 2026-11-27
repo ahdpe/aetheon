@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { validateForestSnapshot } from './plantShoots.js';
 import {TERRAIN_SEED,validateTerrainState} from '../../public/js/shared/terrain.js';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -120,7 +121,7 @@ export class PersistenceManager {
     if (!candidates.length) return false;
     let data;
     for (const file of candidates) {
-      try { data = this.read(file); if(data.formatVersion)data=expandSnapshot(data); this.validateFields(data, engine.grid); engine.remains.fromJSON(data.remainsState,data.ticks); engine.terrainState=validateTerrainState(data.terrainState??{version:1,seed:TERRAIN_SEED,startedAtTick:data.ticks},data.ticks); engine.introductions?.fromJSON(data.introductionState,data.ticks); engine.grid.seabed.fromJSON(data.seabedState,data.ticks);engine.grid.validateTerrainFeedback(data.terrainFeedbackState,data.ticks);break; }
+      try { data = this.read(file); validateForestSnapshot(data.algaeData); if(data.formatVersion)data=expandSnapshot(data); this.validateFields(data, engine.grid); engine.remains.fromJSON(data.remainsState,data.ticks); engine.terrainState=validateTerrainState(data.terrainState??{version:1,seed:TERRAIN_SEED,startedAtTick:data.ticks},data.ticks); engine.introductions?.fromJSON(data.introductionState,data.ticks); engine.grid.seabed.fromJSON(data.seabedState,data.ticks);engine.grid.validateTerrainFeedback(data.terrainFeedbackState,data.ticks);break; }
       catch (err) { data = null; console.error('[Persistence] Rejected snapshot:', file, err.message); }
     }
     if (!data) throw new Error('No valid world snapshot; refusing to replace the existing world with Genesis');

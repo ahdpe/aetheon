@@ -457,7 +457,7 @@ class ChemicalGrid {
     if(!this.terrain?.updateLifeFeedback)return;
     this.terrainFeedback??={version:1,tick:0,substrate:new Float32Array(this.cellCount),bedChange:new Float64Array(this.cellCount),plants:[]};
     const f=this.terrainFeedback;f.tick=tick;f.substrate.set(this.substrate);f.bedChange.set(this.seabed.offsets);
-    f.plants=(algae?.isles??[]).map(({x,y,radius})=>({x,y,radius:radius||35}));
+    f.plants=algae?.canopySurvey?.() ?? (algae?.isles??[]).map(({x,y,radius})=>({x,y,radius:radius||35}));
     this.terrain.updateLifeFeedback(f.substrate,f.plants,f.bedChange);
   }
   terrainFeedbackJSON(){
@@ -466,6 +466,12 @@ class ChemicalGrid {
   }
   validateTerrainFeedback(f,tick){
     if(f===undefined||f===null)return;
+    for (const plant of f.plants ?? []) if (plant?.blades !== undefined) {
+      if (!Array.isArray(plant.blades) || plant.blades.length>24 || !plant.blades.every((b,i)=>
+        Array.isArray(b) && b.length===4 && b.every(Number.isFinite) && Number.isInteger(b[0]) &&
+        b[0]>=(i?0:-1) && b[0]<i && Math.hypot(b[1],b[2])<=110 && b[3]>=0 && b[3]<=100
+      )) throw Error('Invalid canopy feedback');
+    }
     if(f.version!==1||!Number.isSafeInteger(f.tick)||f.tick<0||f.tick>tick||!Array.isArray(f.substrate)||f.substrate.length!==this.cellCount||!f.substrate.every(v=>Number.isFinite(v)&&v>=0&&v<=1)||!Array.isArray(f.bedChange)||f.bedChange.length!==this.cellCount||!f.bedChange.every((v,i)=>Number.isFinite(v)&&(this.terrain.wet[i]?v>=-this.seabed.capacity[i]-1e-12&&v<=.180000000001:v===0))||Math.abs(f.bedChange.reduce((s,v)=>s+v,0))>1e-7||!Array.isArray(f.plants)||f.plants.length>32||!f.plants.every(p=>p&&[p.x,p.y,p.radius].every(Number.isFinite)&&p.radius>0&&p.radius<=200))throw Error('Invalid terrain feedback checkpoint');
   }
   restoreTerrainFeedback(f,tick,algae){

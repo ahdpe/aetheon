@@ -1,3 +1,4 @@
+import { drawForest } from './forest.js';
 import { ParticleSystem } from './particles.js';
 import { getSpeciesMorphology, drawCellMembranePath, drawCellMarkings, drawFlagellum, drawAntennae } from './morphology.js';
 import { OCEAN_GEOMETRY } from '../shared/habitats.js';
@@ -682,86 +683,8 @@ export class OceanRenderer {
     }
   }
 
-  // Draw vibrant benthic algae isles with swaying fronds, radial filaments, and oxygen bubbles
-  drawAlgaeIsles(ctx, toScreenX, toScreenY, camZoom, time) {
-    if (!this.algaeIsles || this.algaeIsles.length === 0) return;
-
-    for (let i = 0; i < this.algaeIsles.length; i++) {
-      const isle = this.algaeIsles[i];
-      const sx = toScreenX(isle.x);
-      const sy = toScreenY(isle.y);
-      const sr = isle.r * camZoom;
-
-      if (sr < 2.0 || sx+sr*1.3<0 || sy+sr*1.3<0 || sx-sr*1.3>this.camera.viewportW || sy-sr*1.3>this.camera.viewportH) continue;
-      const detailed=this.inObservationArea(sx,sy,sr);
-      if(!detailed) {
-        ctx.fillStyle='rgba(70,113,100,.18)';ctx.beginPath();ctx.arc(sx,sy,sr*.7,0,Math.PI*2);ctx.fill();continue;
-      }
-
-      const hDeg = Math.round((isle.h !== undefined ? isle.h : 0.40) * 360);
-      const density = isle.d !== undefined ? isle.d : 0.85;
-
-      // 1. Soft benthic chlorophyll bed (lush emerald halo)
-      const grad = ctx.createRadialGradient(sx, sy, sr * 0.1, sx, sy, sr * 1.25);
-      grad.addColorStop(0, `hsla(${hDeg}, 85%, 45%, ${(0.45 * density).toFixed(2)})`);
-      grad.addColorStop(0.65, `hsla(${hDeg}, 80%, 35%, ${(0.22 * density).toFixed(2)})`);
-      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(sx, sy, sr * 1.25, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 2. Micro-fronds & swaying kelp filaments (visible at intermediate & high detail)
-      if (sr > 10.0) {
-        const frondCount = isle.f || 12;
-        ctx.strokeStyle = `hsla(${hDeg}, 92%, 68%, ${(0.65 * density).toFixed(2)})`;
-        ctx.lineWidth = Math.max(1.0, 1.5 * camZoom);
-        ctx.lineCap = 'round';
-
-        ctx.beginPath();
-        for (let f = 0; f < frondCount; f++) {
-          const angle = (f / frondCount) * Math.PI * 2 + (isle.id * 0.4);
-          const frondLen = sr * (0.35 + 0.65 * (isle.height??0.65)) * (0.8 + 0.2 * Math.sin(f * 1.7 + isle.id));
-          const wave = Math.sin(time * 0.003 + f * 0.8 + isle.id) * (sr * 0.22);
-
-          const cx1 = sx + Math.cos(angle) * (sr * 0.22);
-          const cy1 = sy + Math.sin(angle) * (sr * 0.22);
-
-          const midX = sx + Math.cos(angle) * (frondLen * 0.6) + Math.cos(angle + Math.PI * 0.5) * wave;
-          const midY = sy + Math.sin(angle) * (frondLen * 0.6) + Math.sin(angle + Math.PI * 0.5) * wave;
-
-          const tipX = sx + Math.cos(angle) * frondLen + Math.cos(angle + Math.PI * 0.5) * (wave * 1.5);
-          const tipY = sy + Math.sin(angle) * frondLen + Math.sin(angle + Math.PI * 0.5) * (wave * 1.5);
-
-          ctx.moveTo(cx1, cy1);
-          ctx.quadraticCurveTo(midX, midY, tipX, tipY);
-          const branching=isle.branching??0.5;
-          if(branching>0.28) for(let b=1;b<=2+Math.round(branching*2);b++) {
-            const t=b/6,bx=cx1+(tipX-cx1)*t,by=cy1+(tipY-cy1)*t;
-            const leaf=frondLen*0.2*branching;
-            for(const side of [-1,1]) {
-              ctx.moveTo(bx,by);
-              ctx.quadraticCurveTo(bx+Math.cos(angle+side*1.2)*leaf,by+Math.sin(angle+side*1.2)*leaf,
-                bx+Math.cos(angle+side*0.65)*leaf*1.4,by+Math.sin(angle+side*0.65)*leaf*1.4);
-            }
-          }
-        }
-        ctx.stroke();
-
-        // 3. Bioluminescent oxygen / spore nodes
-        ctx.fillStyle = `hsla(${hDeg+35},95%,75%,${density})`;
-        for (let s = 0; s < 4; s++) {
-          const sporeAngle = s * 1.57 + (time * 0.0006 + isle.id);
-          const sporeDist = sr * (0.35 + 0.45 * Math.sin(time * 0.002 + s));
-          const spX = sx + Math.cos(sporeAngle) * sporeDist;
-          const spY = sy + Math.sin(sporeAngle) * sporeDist;
-          ctx.beginPath();
-          ctx.arc(spX, spY, Math.max(1.0, 1.4 * camZoom), 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
+  drawAlgaeIsles(ctx, toX, toY, zoom, time) {
+    drawForest(ctx,this.algaeIsles,toX,toY,zoom,time,(x,y,r)=>this.inObservationArea(x,y,r));
   }
 
   // 3.22. Draw authentic Biogenic Coral Reefs (Staghorn corals, calcified atoll heads, polyps)

@@ -85,6 +85,20 @@ export class TerrainField {
   if(algaeIsles&&algaeIsles.length>0){
    plantDensity=new Float32Array(size*size);
    for(const isle of algaeIsles){
+    if (isle.blades) {
+     for (const [parent,dx,dy,tissue] of isle.blades) {
+      const a=isle.blades[parent], ax=a?.[1]??0, ay=a?.[2]??0;
+      const gx=(isle.x+(ax+dx)/2)/this.spacing, gy=(isle.y+(ay+dy)/2)/this.spacing;
+      const ix=Math.floor(gx), iy=Math.floor(gy), fx=gx-ix, fy=gy-iy;
+      const shade=Math.min(0.6,Math.hypot(dx-ax,dy-ay)*4/(this.spacing**2))*tissue/100;
+      for(let y=0;y<=1;y++) for(let x=0;x<=1;x++){
+       if(ix+x<0||iy+y<0||ix+x>=size||iy+y>=size) continue;
+       const j=(iy+y)*size+ix+x;
+       plantDensity[j]=Math.min(1,plantDensity[j]+shade*(x?fx:1-fx)*(y?fy:1-fy));
+      }
+     }
+     continue;
+    }
     const gx=Math.round((isle.x/this.worldSize)*size);
     const gy=Math.round((isle.y/this.worldSize)*size);
     const r=Math.max(2,Math.round(((isle.radius||35)/this.worldSize)*size));
