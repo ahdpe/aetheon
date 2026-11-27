@@ -40,7 +40,7 @@ export function createTrial(design,habitat='meadow',sample=[],seed=0xae7e00) {
     children.push(child);
     if(o.genome.adhesion+o.genome.phaseCoupling*.3>.65&&o.carnivory<.4)colonies.formBond(o,child);
    }
-   colonies.applyBondPhysics(new Map(orgs.filter(o=>!dead.has(o.id)).map(o=>[o.id,o])));
+   colonies.applyBondPhysics(new Map(orgs.filter(o=>!dead.has(o.id)).map(o=>[o.id,o])),grid.terrain);
    for(const id of dead)colonies.removeOrganism(id);
    orgs=orgs.filter(o=>!dead.has(o.id)).concat(children);
    if(ticks%50===0)grid.updateTerrainFromLife(null,ticks);

@@ -402,7 +402,7 @@ export class DiveEngine {
     const reefs = this.app.renderer ? this.app.renderer.biogenicReefs : [];
     const dayPhase = this.app.renderer ? (this.app.renderer.dayPhase ?? 0.5) : 0.5;
     this.environment.update(time, orgX3D, orgZ3D, this.app.renderer.thumbCanvas, serverBlooms, org.color, this.app.renderer.substrateCanvas, reefs, dayPhase);
-    this.creatures.update(orgs, this.trackedId, this.app.renderer.colonyBonds, time, this.app.renderer.pilotedIds);
+    this.creatures.update(orgs, this.trackedId, this.app.renderer.colonyBonds, time, this.app.renderer.pilotedIds, this.app.renderer.colonyPulses);
     this.hud.update(org, this.currentHeading, nearestVent, nearestPredatorDist, time);
     this.audio.update(org, speed, minVentDist, org.ciliaryFrequency);
   }

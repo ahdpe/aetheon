@@ -115,6 +115,8 @@ class Organism {
     g.adhesion = mutateVal(g.adhesion, 0.0, 1.0, 0.2);
 
     for (const key of ['elongation', 'shell', 'flagella', 'sensing']) g[key] = mutateVal(g[key], 0, 1, 0.45);
+    g.budAngle = mutateVal(this.genome.budAngle ?? this.body.elongation, 0, 1, 0.55);
+    g.sideBud = mutateVal(this.genome.sideBud ?? this.genome.adhesion, 0, 1, 0.65);
     return g;
   }
 

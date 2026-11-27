@@ -24,6 +24,13 @@ export class EcologyPanel {
   this.button.addEventListener('click',()=>{this.render();this.dialog.showModal();});
   this.dialog.addEventListener('click',e=>{const action=e.target.closest('button')?.dataset.ecology;
     if(action==='close') this.dialog.close();if(action==='visit') this.visit(Number(e.target.closest('button')?.dataset.grove));
+    if(action==='colony') {
+      const id=this.colonyFocus();
+      if(id!==null) {
+        this.dialog.close(); this.app.inspector.select(id); this.app.inspector.startTracking();
+        this.app.renderer.camera.targetZoom=3.4;
+      }
+    }
     if(action==='trial'){
       const t=this.data?.introductions?.trials.find(t=>t.id===Number(e.target.closest('button')?.dataset.trial));
       if(t?.focusId){this.dialog.close();const c=this.app.renderer.camera;c.targetX=t.focusPosition.x;c.targetY=t.focusPosition.y;this.app.inspector.select(t.focusId);this.app.inspector.startTracking();}
@@ -39,6 +46,17 @@ export class EcologyPanel {
   window.addEventListener('aetheon-lang-changed',()=>this.render());this.render();
  }
  update(data) {this.data=data;if(this.dialog.open) this.render();}
+ colonyFocus() {
+  const {colonyBonds,currEntities}=this.app.renderer;
+  const degrees=new Map();
+  for(const {a,b} of colonyBonds) {
+    if(!currEntities.has(a)||!currEntities.has(b)) continue;
+    for(const id of [a,b]) degrees.set(id,(degrees.get(id)??0)+1);
+  }
+  let focus=null,max=0;
+  for(const [id,n] of degrees) if(n>max) {max=n;focus=id;}
+  return focus;
+ }
  visit(id) {
   const patches=[...this.app.renderer.algaeIsles].sort((a,b)=>b.d-a.d);if(!patches.length) return;
   const p=patches.find(p=>p.id===id)??patches[this.groveIndex++%patches.length];this.app.inspector.close();this.dialog.close();
@@ -52,6 +70,8 @@ export class EcologyPanel {
   const selection=d?.selection,introductions=d?.introductions,seabed=d?.seabed;
   this.button.textContent=`❋ ${t.button}`;
   this.dialog.innerHTML=`<div class="family-header"><div><span class="welcome-eyebrow">AETHEON · ECOLOGY</span><h2 id="ecology-title">${t.title}</h2></div><button class="close-btn" data-ecology="close" aria-label="${t.close}">×</button></div><p>${t.intro}</p>
+    <p>${ru?'Дочерние клетки могут оставаться вместе. Ищите развилку, где сходятся три перемычки. Свет вдоль перемычки показывает, куда перешла энергия.':'Daughter cells can stay attached. Look for a fork where three membranes meet. A flash travels toward the cell receiving energy.'}</p>
+    <button data-ecology="colony" ${this.colonyFocus()===null?'disabled':''}>${ru?'Найти колонию':'Find a colony'} →</button>
     <div class="ecology-traits">${t.traits.map(([title,text])=>`<div><strong>${title}</strong><p>${text}</p></div>`).join('')}</div>
     <p>${ru?'При полном запасе энергии клетка прекращает поглощать растворённую пищу. Более эффективная переработка пищи даёт больше энергии из каждой порции, но снижает скорость поглощения.':'A cell stops taking dissolved food when its energy reserve is full. More efficient conversion yields more energy per unit of food, but lowers maximum uptake speed.'}</p>
     <h3>${ru?'Разнообразие живого океана':'Diversity in the living ocean'}</h3>

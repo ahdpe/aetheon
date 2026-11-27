@@ -53,6 +53,7 @@ export class OceanRenderer {
     this.serverBlooms = [];
     this.serverRemains = [];
     this.colonyBonds = [];
+    this.colonyPulses = new Map();
     this.pilotedIds = new Set();
     this.climate = null;
     this.vents = [];
@@ -385,6 +386,16 @@ export class OceanRenderer {
 
     if (packet.colonies) {
       this.colonyBonds = packet.colonies;
+      const pulses = new Map();
+      for (const link of packet.colonies) {
+        const key=link.a+':'+link.b;
+        let pulse=this.colonyPulses.get(key);
+        if (Math.abs(link.flow??0)>=5 && (!pulse || now-pulse.start>600)) {
+          pulse={start:now, flow:link.flow};
+        }
+        if (pulse && now-pulse.start<=650) pulses.set(key,pulse);
+      }
+      this.colonyPulses=pulses;
     }
 
     if (packet.pilots) {
@@ -608,6 +619,11 @@ export class OceanRenderer {
 
     // Settled bodies sit under swimming cells and respect the same focus/LOD.
     this.renderRemains(ctx,toScreenX,toScreenY,camZoom);
+    // 7.2. Colony Intercellular Bonds (Multicellular Membrane Filaments)
+    if (this.colonyBonds.length > 0) {
+      this.renderColonyBonds(ctx, toScreenX, toScreenY, camZoom, time);
+    }
+
     // 7. Render Organisms
     let detailed=0, peripheral=0;
     for (let i = 0; i < currentList.length; i++) {
@@ -634,11 +650,6 @@ export class OceanRenderer {
       }
     }
     this.observationStats={detailed,peripheral};
-
-    // 7.2. Colony Intercellular Bonds (Multicellular Membrane Filaments)
-    if (this.colonyBonds.length > 0) {
-      this.renderColonyBonds(ctx, toScreenX, toScreenY, camZoom, time);
-    }
 
     // 7.3. Life cycle transition events (Birth mitosis ripples & Death cytolysis ghosts)
     if (this.birthEvents.length > 0 || this.deathEvents.length > 0) {
@@ -1186,7 +1197,7 @@ export class OceanRenderer {
       if(!this.inObservationArea(midX,midY,30)) continue;
 
       const distToCenter = Math.hypot(midX - centerSX, midY - centerSY);
-      bondData.push({ orgA, orgB, ax, ay, bx, by, midX, midY, distToCenter });
+      bondData.push({ pulse:this.colonyPulses.get(bond.a+':'+bond.b), orgA, orgB, ax, ay, bx, by, midX, midY, distToCenter });
     }
 
     // Sort by distance to center
@@ -1212,13 +1223,15 @@ export class OceanRenderer {
       const cpx = bd.midX + nx * wave;
       const cpy = bd.midY + ny * wave;
 
-      // Membrane glow
-      ctx.strokeStyle = `hsla(${avgHue}, 80%, 60%, 0.35)`;
-      ctx.lineWidth = Math.max(2.5, 3.5 * camZoom);
+      // A tapered translucent sheath opens into the two cell membranes.
+      const breadth=Math.min(dist*0.23,Math.min(bd.orgA.size,bd.orgB.size)*camZoom*0.76);
+      ctx.fillStyle=`hsla(${avgHue},70%,66%,0.29)`;
       ctx.beginPath();
-      ctx.moveTo(bd.ax, bd.ay);
-      ctx.quadraticCurveTo(cpx, cpy, bd.bx, bd.by);
-      ctx.stroke();
+      ctx.moveTo(bd.ax+nx*breadth,bd.ay+ny*breadth);
+      ctx.quadraticCurveTo(cpx-nx*breadth*0.38,cpy-ny*breadth*0.38,bd.bx+nx*breadth,bd.by+ny*breadth);
+      ctx.lineTo(bd.bx-nx*breadth,bd.by-ny*breadth);
+      ctx.quadraticCurveTo(cpx+nx*breadth*0.38,cpy+ny*breadth*0.38,bd.ax-nx*breadth,bd.ay-ny*breadth);
+      ctx.closePath();ctx.fill();
 
       // Core filament
       ctx.strokeStyle = `hsla(${avgHue}, 90%, 75%, 0.55)`;
@@ -1228,25 +1241,17 @@ export class OceanRenderer {
       ctx.quadraticCurveTo(cpx, cpy, bd.bx, bd.by);
       ctx.stroke();
 
-      // Pass 2: Animated cytoplasmic flow dots (detailed, nearest bonds only)
-      if (i < maxDetailed && dist > 8) {
-        const dotCount = Math.min(4, Math.max(2, Math.floor(dist / 20)));
-        for (let d = 0; d < dotCount; d++) {
-          // Parametric position along bezier, animated
-          const baseT = (d + 1) / (dotCount + 1);
-          const flowT = (baseT + (time * 0.0008 + bd.orgA.id * 0.3) % 1.0) % 1.0;
-
-          // Quadratic bezier point
-          const t1 = 1 - flowT;
-          const px = t1 * t1 * bd.ax + 2 * t1 * flowT * cpx + flowT * flowT * bd.bx;
-          const py = t1 * t1 * bd.ay + 2 * t1 * flowT * cpy + flowT * flowT * bd.by;
-
-          const dotR = Math.max(1.2, 2.0 * camZoom);
-          ctx.fillStyle = `hsla(${(avgHue + 30) % 360}, 95%, 85%, 0.75)`;
-          ctx.beginPath();
-          ctx.arc(px, py, dotR, 0, Math.PI * 2);
-          ctx.fill();
-        }
+      const age=bd.pulse ? (time-bd.pulse.start)/360 : -1;
+      if (i<maxDetailed && age>=0 && age<1 && dist>6) {
+        const u=bd.pulse.flow>0?age:1-age, v=1-u;
+        const px=v*v*bd.ax+2*u*v*cpx+u*u*bd.bx;
+        const py=v*v*bd.ay+2*u*v*cpy+u*u*bd.by;
+        const intensity=Math.sin(Math.PI*age);
+        const r=camZoom*(0.6+Math.sqrt(Math.abs(bd.pulse.flow)/200));
+        ctx.fillStyle=`rgba(158,255,224,${0.28*intensity})`;
+        ctx.beginPath();ctx.arc(px,py,2.3*r,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle=`rgba(237,255,235,${intensity})`;
+        ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill();
       }
 
       // Collective colony glow for organisms with 3+ bonds

@@ -24,14 +24,19 @@ class ColonyManager {
         // Enforce max colony size (micro-colonies capped at 6 cells)
         if (colony.memberIds.size >= 6) return;
 
-        // Enforce max bonds per cell (max 2 bonds to keep morphology filamentous or small cluster)
+        // The existing random direction of mitosis samples the inherited side-bud probability.
         let parentBondCount = 0;
         for (let b = 0; b < colony.bonds.length; b++) {
           if (colony.bonds[b].a === parentOrg.id || colony.bonds[b].b === parentOrg.id) {
             parentBondCount++;
           }
         }
-        if (parentBondCount >= 2) return;
+        if (parentBondCount >= 3) return;
+        if (parentBondCount === 2) {
+          const angle=Math.atan2(childOrg.y-parentOrg.y,childOrg.x-parentOrg.x);
+          const roll=(angle+Math.PI)/(2*Math.PI);
+          if (roll >= (parentOrg.genome.sideBud ?? parentOrg.genome.adhesion)) return;
+        }
 
         const restLength = (parentOrg.size + childOrg.size) * 1.8;
         const bond = { a: parentOrg.id, b: childOrg.id, restLength };
@@ -61,12 +66,14 @@ class ColonyManager {
    * Apply Hookean spring forces + alignment torque on all bonded pairs.
    * Must be O(total bonds) — very lightweight at 10 Hz.
    */
-  applyBondPhysics(organismsById) {
+  applyBondPhysics(organismsById, terrain=null) {
     for (const [colonyId, colony] of [...this.colonies.entries()]) {
+      const neighbours = new Map();
       for (let b = 0; b < colony.bonds.length; b++) {
         const bond = colony.bonds[b];
         const orgA = organismsById.get(bond.a);
         const orgB = organismsById.get(bond.b);
+        bond.flow = 0;
         if (!orgA || !orgB) continue;
 
         const dx = orgB.x - orgA.x;
@@ -74,7 +81,8 @@ class ColonyManager {
         const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
 
         // Tension snap: if bond stretched beyond 2.6x rest length, it breaks
-        if (dist > bond.restLength * 2.6) {
+        const strength=((orgA.genome?.adhesion??0.5)+(orgB.genome?.adhesion??0.5))/2;
+        if (dist > bond.restLength * (1.85+1.45*strength)) {
           colony.bonds.splice(b, 1);
           b--;
           continue;
@@ -83,7 +91,7 @@ class ColonyManager {
         const displacement = dist - bond.restLength;
 
         // Hookean spring: F = k * displacement
-        const k = 0.12;
+        const k = 0.075+0.085*strength;
         const force = k * displacement;
         const fx = (dx / dist) * force;
         const fy = (dy / dist) * force;
@@ -93,6 +101,21 @@ class ColonyManager {
         orgA.vy += fy * 0.5;
         orgB.vx -= fx * 0.5;
         orgB.vy -= fy * 0.5;
+
+        for (const [joint,tip] of [[orgA,orgB],[orgB,orgA]]) {
+          if (!neighbours.has(joint)) neighbours.set(joint,[]);
+          neighbours.get(joint).push(tip);
+        }
+        // A crosswise membrane presents a larger area to the relative flow.
+        if (terrain) {
+          const water=terrain.sample((orgA.x+orgB.x)/2,(orgA.y+orgB.y)/2);
+          const nx=-dy/dist, ny=dx/dist;
+          for (const cell of [orgA,orgB]) {
+            const slip=(cell.vx-water.currentX)*nx+(cell.vy-water.currentY)*ny;
+            const drag=slip*Math.min(0.16,0.035*dist/bond.restLength*(1+strength));
+            cell.vx-=drag*nx; cell.vy-=drag*ny;
+          }
+        }
 
         // Mild heading alignment torque (colony members swim together)
         const headingDiff = orgB.heading - orgA.heading;
@@ -111,17 +134,34 @@ class ColonyManager {
         continue;
       }
 
+      for (const [joint,tips] of neighbours) {
+        const spread=joint.genome?.budAngle ?? joint.body?.elongation ?? 0.5;
+        const target=tips.length===3 ? (0.42+0.23*spread)*Math.PI : (0.54+0.44*spread)*Math.PI;
+        for (let i=0;i<tips.length;i++) for(let j=i+1;j<tips.length;j++) {
+          const a=tips[i],b=tips[j];
+          const ax=a.x-joint.x,ay=a.y-joint.y,bx=b.x-joint.x,by=b.y-joint.y;
+          const al=Math.hypot(ax,ay),bl=Math.hypot(bx,by);
+          if(al<0.1 || bl<0.1) continue;
+          const cross=ax*by-ay*bx;
+          const angle=Math.atan2(Math.abs(cross),ax*bx+ay*by);
+          const error=tips.length===3?Math.max(0,target-angle):target-angle;
+          const torque=error*(cross<0?-1:1)*0.09*Math.min(al,bl);
+          const fax=ay*torque/(al*al),fay=-ax*torque/(al*al);
+          const fbx=-by*torque/(bl*bl),fby=bx*torque/(bl*bl);
+          a.vx+=fax;a.vy+=fay;b.vx+=fbx;b.vy+=fby;
+          joint.vx-=fax+fbx;joint.vy-=fay+fby;
+        }
+      }
       for (const component of this.splitDisconnected(colony)) {
-        const members = [...component.memberIds].map(id => organismsById.get(id)).filter(Boolean);
-        const recipient = members.reduce((min, o) => !min || o.energy < min.energy ? o : min, null);
-        if (!recipient) continue;
-        const donors = members.filter(o => o !== recipient && o.energy > 60);
-        const surplus = donors.reduce((sum, o) => sum + (o.energy - 60) * 0.005, 0);
-        const transfer = Math.max(0, Math.min(surplus, 2, CONFIG.MAX_ORGANISM_ENERGY - recipient.energy));
-        if (!transfer || !surplus) continue;
-        for (const donor of donors) donor.energy -= transfer * ((donor.energy - 60) * 0.005) / surplus;
-        recipient.energy += transfer;
-
+        for (const bond of component.bonds) {
+          const a=organismsById.get(bond.a),b=organismsById.get(bond.b);
+          if(!a || !b) continue;
+          const donor=a.energy>b.energy?a:b, recipient=donor===a?b:a;
+          const amount=Math.max(0,Math.min(2,(donor.energy-recipient.energy)*0.04,
+            donor.energy-60,CONFIG.MAX_ORGANISM_ENERGY-recipient.energy));
+          donor.energy-=amount;recipient.energy+=amount;
+          bond.flow=donor===a?amount:-amount;
+        }
       }
     }
   }
@@ -199,7 +239,8 @@ class ColonyManager {
     const pairs = [];
     for (const colony of this.colonies.values()) {
       for (const bond of colony.bonds) {
-        pairs.push({ a: bond.a, b: bond.b });
+        const flow=Math.round((bond.flow??0)*100);
+        pairs.push(flow?{a:bond.a,b:bond.b,flow}:{a:bond.a,b:bond.b});
       }
     }
     return pairs;

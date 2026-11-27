@@ -285,7 +285,7 @@ export class SimulationEngine {
     for (let i = 0; i < this.organisms.length; i++) {
       if(!deadSet.has(this.organisms[i].id)) orgsById.set(this.organisms[i].id, this.organisms[i]);
     }
-    this.colonies.applyBondPhysics(orgsById);
+    this.colonies.applyBondPhysics(orgsById,this.grid.terrain);
 
     // 4. Remove deceased organisms
     if (deadSet.size > 0) {

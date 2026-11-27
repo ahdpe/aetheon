@@ -11,7 +11,7 @@ export class DiveCreatureManager {
     this.maxVisibleDist = 135.0; // Optimized microscopic field of view (reduces scene load by 75%)
   }
 
-  update(currentEntities, playerOrgId, colonyBonds = [], time = 0, pilotedIds = null) {
+  update(currentEntities, playerOrgId, colonyBonds = [], time = 0, pilotedIds = null, pulses = null) {
     const activeIds = new Set();
     const playerOrg = currentEntities.get(playerOrgId);
     const px = playerOrg ? playerOrg.x : OCEAN_GEOMETRY.cx;
@@ -169,7 +169,7 @@ export class DiveCreatureManager {
     }
 
     // 3. Render 3D Colony Intercellular Bonds
-    this.updateColonyBonds(colonyBonds, currentEntities, playerOrgId, time);
+    this.updateColonyBonds(colonyBonds, currentEntities, playerOrgId, time, pulses);
   }
 
   createCreatureMesh(org) {
@@ -695,7 +695,7 @@ export class DiveCreatureManager {
     pos.needsUpdate = true;
   }
 
-  updateColonyBonds(colonyBonds, currentEntities, playerOrgId, time) {
+  updateColonyBonds(colonyBonds, currentEntities, playerOrgId, time, pulses) {
     // Clean old lines
     for (let i = 0; i < this.bondLines.length; i++) {
       this.bondLines[i].visible = false;
@@ -706,9 +706,11 @@ export class DiveCreatureManager {
     let lineIdx = 0;
     for (let b = 0; b < colonyBonds.length; b++) {
       const bond = colonyBonds[b];
-      const orgA = currentEntities.get(bond.id1);
-      const orgB = currentEntities.get(bond.id2);
+      const orgA = currentEntities.get(bond.a);
+      const orgB = currentEntities.get(bond.b);
       if (!orgA || !orgB) continue;
+      if (bond.a!==playerOrgId && !this.creaturePool.get(bond.a)?.visible) continue;
+      if (bond.b!==playerOrgId && !this.creaturePool.get(bond.b)?.visible) continue;
 
       let lineMesh = this.bondLines[lineIdx];
       if (!lineMesh) {
@@ -722,23 +724,35 @@ export class DiveCreatureManager {
           linewidth: 2.5
         });
         lineMesh = new THREE.Line(geo, mat);
+        lineMesh.frustumCulled=false;
+        const glint=new THREE.Mesh(new THREE.OctahedronGeometry(0.55),
+          new THREE.MeshBasicMaterial({color:0xe2ffec,transparent:true,depthWrite:false}));
+        lineMesh.add(glint);
         this.scene.add(lineMesh);
         this.bondLines.push(lineMesh);
       }
 
       const ax = orgA.x - OCEAN_GEOMETRY.cx;
       const az = orgA.y - OCEAN_GEOMETRY.cy;
-      const ay = 30.0 + Math.sin(time * 0.003 + orgA.id) * 4.5;
+      const ay = 18.0 + Math.sin(time * 0.003 + orgA.id) * 3.5;
 
       const bx = orgB.x - OCEAN_GEOMETRY.cx;
       const bz = orgB.y - OCEAN_GEOMETRY.cy;
-      const by = 30.0 + Math.sin(time * 0.003 + orgB.id) * 4.5;
+      const by = 18.0 + Math.sin(time * 0.003 + orgB.id) * 3.5;
 
       const posAttr = lineMesh.geometry.attributes.position;
       posAttr.setXYZ(0, ax, ay, az);
       posAttr.setXYZ(1, bx, by, bz);
       posAttr.needsUpdate = true;
       lineMesh.visible = true;
+      const glint=lineMesh.children[0], pulse=pulses?.get(bond.a+':'+bond.b);
+      const age=pulse?(time-pulse.start)/360:-1;
+      glint.visible=age>=0 && age<1;
+      if(glint.visible) {
+        const t=pulse.flow>0?age:1-age;
+        glint.position.set(ax+(bx-ax)*t,ay+(by-ay)*t,az+(bz-az)*t);
+        glint.material.opacity=Math.sin(Math.PI*age);
+      }
 
       lineIdx++;
     }
@@ -771,6 +785,7 @@ export class DiveCreatureManager {
 
     for (const line of this.bondLines) {
       this.scene.remove(line);
+      for(const child of line.children){child.geometry.dispose();child.material.dispose();}
       if (line.geometry) line.geometry.dispose();
       if (line.material) line.material.dispose();
     }
